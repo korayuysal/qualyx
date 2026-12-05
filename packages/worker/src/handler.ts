@@ -434,7 +434,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
         completedAt: new Date(),
         resultJson: { error: `Scenario ${scenarioId} not found` },
       })
-      .where(eq(schema.runs.id, runId));
+      .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
     return;
   }
 
@@ -476,7 +476,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
         completedAt: new Date(),
         resultJson: { error: message },
       })
-      .where(eq(schema.runs.id, runId));
+      .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
     return;
   }
 

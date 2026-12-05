@@ -34,14 +34,16 @@ describe('enqueueRunJob', () => {
 
     expect(id).toBe(job.runId);
     expect(boss.queues.get(JOB_RUN_SCENARIO)).toEqual(RUN_QUEUE_OPTIONS);
-    expect(boss.sent).toEqual([{ name: JOB_RUN_SCENARIO, data: job, options: { id: job.runId } }]);
+    expect(boss.sent).toEqual([
+      { name: JOB_RUN_SCENARIO, data: job, options: { ...RUN_QUEUE_OPTIONS, id: job.runId } },
+    ]);
   });
 
   it('passes the singleton key through', async () => {
     const boss = fakeBoss();
     await enqueueRunJob(boss, job, { singletonKey: 'schedule:abc:1' });
 
-    expect(boss.sent[0].options).toEqual({ singletonKey: 'schedule:abc:1', id: job.runId });
+    expect(boss.sent[0].options).toEqual({ ...RUN_QUEUE_OPTIONS, singletonKey: 'schedule:abc:1', id: job.runId });
   });
 
   it('throws when the job was not stored', async () => {

@@ -95,7 +95,7 @@ describe('watchdog against Postgres', () => {
     await checkStuckRuns(boss as unknown as PgBoss, onRunFailed, NOW);
 
     expect(boss.sent).toEqual([
-      { data: { runId: run.id, scenarioId: run.scenarioId }, options: { id: run.id } },
+      { data: { runId: run.id, scenarioId: run.scenarioId }, options: expect.objectContaining({ id: run.id, retryLimit: 0 }) },
     ]);
     const row = await runRow(run.id);
     expect(row.status).toBe('running');

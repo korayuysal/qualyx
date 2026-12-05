@@ -40,7 +40,8 @@ export async function enqueueRunJob(
   options: { singletonKey?: string } = {},
 ): Promise<string> {
   await boss.createQueue(JOB_RUN_SCENARIO, RUN_QUEUE_OPTIONS);
-  const id = await boss.send(JOB_RUN_SCENARIO, job, { ...options, id: job.runId });
+  // Options on the job too: an existing queue keeps its old settings until the worker updates it.
+  const id = await boss.send(JOB_RUN_SCENARIO, job, { ...RUN_QUEUE_OPTIONS, ...options, id: job.runId });
   if (!id) {
     throw new Error(`Run ${job.runId} was not queued`);
   }
