@@ -175,17 +175,25 @@ export function parseNaturalSchedule(input: string): ParsedNaturalSchedule | nul
   return null;
 }
 
+function trimTrailingPunctuation(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && '.,;:!?'.includes(raw[end - 1])) {
+    end--;
+  }
+  return raw.slice(0, end);
+}
+
 /**
  * Extract target URL from a plain-English QA description.
  */
 export function extractUrlFromBrief(brief: string): string | null {
   const fullUrl = brief.match(/https?:\/\/[^\s,;)>"']+/i);
   if (fullUrl) {
-    return fullUrl[0].replace(/[.,;:!?]+$/, '');
+    return trimTrailingPunctuation(fullUrl[0]);
   }
   const bareDomain = brief.match(/\b((?:[a-z0-9-]+\.)+(?:com|io|dev|app|net|org|co|ai|eu|cz|de|uk|cloud)(?:\/[^\s,;)>"']*)?)\b/i);
   if (bareDomain && !bareDomain[1].includes('@')) {
-    return `https://${bareDomain[1].replace(/[.,;:!?]+$/, '')}`;
+    return `https://${trimTrailingPunctuation(bareDomain[1])}`;
   }
   return null;
 }
@@ -261,6 +269,41 @@ function capitalize(s: string): string {
   return s.length === 0 ? s : s[0].toUpperCase() + s.slice(1);
 }
 
+function stripTrailingNotificationClause(cleaned: string): string {
+  // Input is already whitespace-normalized by cleanClause() (single spaces only).
+  const lower = cleaned.toLowerCase();
+  const channelKeywords = ['slack', 'teams', 'telegram', 'email', 'e-mail', 'sms', 'webhook'];
+  if (!channelKeywords.some((kw) => lower.includes(kw))) {
+    return cleaned;
+  }
+  const triggers = [
+    ', and notify ',
+    ' and notify ',
+    ', notify ',
+    ', and alert ',
+    ' and alert ',
+    ', alert ',
+    ', and send ',
+    ' and send ',
+    ', send ',
+    ', and ping ',
+    ' and ping ',
+    ', and report ',
+    ' and report ',
+  ];
+  let cutIdx = -1;
+  for (const trig of triggers) {
+    const idx = lower.indexOf(trig);
+    if (idx > 0 && (cutIdx === -1 || idx < cutIdx)) {
+      const tail = lower.slice(idx);
+      if (channelKeywords.some((kw) => tail.includes(kw))) {
+        cutIdx = idx;
+      }
+    }
+  }
+  return cutIdx > 0 ? cleaned.slice(0, cutIdx).trim() : cleaned;
+}
+
 /**
  * Compile a plain-English human or AI agent QA description into a complete,
  * structured, executable QA Flow (target URL, steps, validations, schedule, channels).
@@ -287,18 +330,17 @@ export function compileQaBriefToFlow(input: {
   if (lines.length >= 2) {
     for (const line of lines) {
       // Strip leading header labels like "Steps:" or "Acceptance Criteria:"
-      if (/^(?:steps|validations|acceptance\s+criteria|notifications|schedule)\s*:$/i.test(line)) {
+      if (/^(?:steps|validations|acceptance criteria|notifications|schedule):$/i.test(line.replace(/\s+/g, ' '))) {
         continue;
       }
       rawClauses.push(line);
     }
   } else {
-    // Single paragraph — split on sentence boundaries, semicolons, " then ", or comma-clauses
-    // First remove URL temporarily so dots in URLs don't split sentences
+    // Single paragraph — normalize whitespace first so splitting is strictly O(n)
     const urlPlaceholder = '__URL_TOKEN__';
-    const masked = url ? brief.replace(url, urlPlaceholder) : brief;
-    const segments = masked
-      .split(/(?:;\s*|\.\s+|\s+then\s+|,\s+(?=(?:click|open|enter|fill|type|select|submit|add|go\s+to|navigate|verify|check|ensure|make\s+sure|confirm|assert|notify|alert|send)\b))/i)
+    const normalizedSingle = (url ? brief.replace(url, urlPlaceholder) : brief).replace(/\s+/g, ' ');
+    const segments = normalizedSingle
+      .split(/(?:; ?|\. | then |, (?=(?:click|open|enter|fill|type|select|submit|add|go to|navigate|verify|check|ensure|make sure|confirm|assert|notify|alert|send)\b))/i)
       .map((s) => (url ? s.replaceAll(urlPlaceholder, url) : s).trim())
       .filter(Boolean);
     rawClauses.push(...segments);
@@ -324,9 +366,7 @@ export function compileQaBriefToFlow(input: {
     if (isNotificationOnlyClause(cleaned)) continue;
 
     // Strip embedded trailing notification suffix like "and alert us on Slack if it fails"
-    const withoutNotif = cleaned
-      .replace(/,?\s*\b(?:and\s+)?(?:notify|alert|send\s+(?:results|reports|alerts)?|ping|report)\s+(?:us\s+|me\s+|the\s+team\s+)?(?:on|via|to|in)\s+(?:slack|teams|telegram|email|e-mail|sms|webhook).*$/i, '')
-      .trim();
+    const withoutNotif = stripTrailingNotificationClause(cleaned);
     if (!withoutNotif) continue;
 
     if (isValidationClause(withoutNotif)) {
