@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1.7
-ARG PW_IMAGE=mcr.microsoft.com/playwright:v1.49.0-noble
+ARG PW_IMAGE=mcr.microsoft.com/playwright:v1.65.2-noble
 
 FROM ${PW_IMAGE} AS deps
+# better-sqlite3 compiles from source: the toolchain stays in this stage only.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json ./apps/web/
