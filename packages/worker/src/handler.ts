@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type PgBoss from 'pg-boss';
 import { eq } from 'drizzle-orm';
 import {
@@ -16,9 +19,47 @@ export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Pro
   }
 }
 
+async function dispatchCallbackWebhook(params: {
+  callbackUrl?: string;
+  callbackSecret?: string;
+  payload: Record<string, unknown>;
+}): Promise<void> {
+  if (!params.callbackUrl) return;
+  const rawBody = JSON.stringify(params.payload);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'User-Agent': 'Qualyx-Worker/1.0',
+  };
+  if (params.callbackSecret) {
+    const sig = crypto
+      .createHmac('sha256', params.callbackSecret)
+      .update(rawBody)
+      .digest('hex');
+    headers['X-Qualyx-Signature'] = `sha256=${sig}`;
+  }
+  try {
+    const res = await fetch(params.callbackUrl, {
+      method: 'POST',
+      headers,
+      body: rawBody,
+      signal: AbortSignal.timeout(10000),
+    });
+    console.log(`[webhook] POST ${params.callbackUrl} -> HTTP ${res.status}`);
+  } catch (err) {
+    console.warn(`[webhook] Callback to ${params.callbackUrl} failed:`, err);
+  }
+}
+
 async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
-  const { runId, scenarioId } = job.data;
+  const { runId, scenarioId, callbackUrl, callbackSecret, externalRef } = job.data;
   const db = getDb();
+  const screenshotsRoot = process.env.QUALYX_SCREENSHOTS_DIR || '/var/lib/qualyx/screenshots';
+  const runScreenshotDir = path.join(screenshotsRoot, runId);
+  try {
+    fs.mkdirSync(runScreenshotDir, { recursive: true });
+  } catch {
+    // non-fatal if directory is read-only
+  }
 
   console.log(`[job:${runId}] Starting run for scenario ${scenarioId}`);
 
@@ -98,6 +139,21 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       },
 
       async onTestComplete(result) {
+        // Persist any screenshot captured by Executor into the shared runScreenshotDir
+        let savedScreenshot: string | null = result.screenshot ?? null;
+        if (result.screenshot && fs.existsSync(result.screenshot)) {
+          try {
+            const destName = path.basename(result.screenshot);
+            const destPath = path.join(runScreenshotDir, destName);
+            if (path.resolve(result.screenshot) !== path.resolve(destPath)) {
+              fs.copyFileSync(result.screenshot, destPath);
+            }
+            savedScreenshot = destName;
+          } catch (copyErr) {
+            console.warn(`[job:${runId}] Failed to copy screenshot:`, copyErr);
+          }
+        }
+
         // Insert individual test result
         await db.insert(schema.testResults).values({
           runId,
@@ -110,7 +166,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           completedAt: new Date(result.completedAt),
           duration: result.duration,
           error: result.error ?? null,
-          screenshot: result.screenshot ?? null,
+          screenshot: savedScreenshot,
           retryCount: result.retryCount,
           stepsJson: result.steps,
           validationsJson: result.validations,
@@ -167,7 +223,8 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
     console.log(`[job:${runId}] Run complete: ${runResult.passed}/${runResult.totalTests} passed`);
 
     const appUrl = process.env.APP_URL || process.env.AUTH_URL;
-    const reportUrl = appUrl ? `${appUrl.replace(/\/$/, '')}/runs/${runId}` : undefined;
+    const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
+    const reportUrl = baseUrl ? `${baseUrl}/runs/${runId}` : undefined;
     const outcomes = await sendAllNotifications(runResult, config, reportUrl);
     for (const o of outcomes) {
       if (o.ok) {
@@ -176,6 +233,45 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         console.warn(`[job:${runId}] notification ${o.channel} failed: ${o.error}`);
       }
     }
+
+    // Collect any screenshots written for this run & dispatch signed callback webhook
+    let screenshots: string[] = [];
+    if (fs.existsSync(runScreenshotDir)) {
+      screenshots = fs
+        .readdirSync(runScreenshotDir)
+        .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
+        .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
+    }
+    const findings = await db
+      .select()
+      .from(schema.testResults)
+      .where(eq(schema.testResults.runId, runId));
+
+    await dispatchCallbackWebhook({
+      callbackUrl,
+      callbackSecret,
+      payload: {
+        run_id: runId,
+        scenario_id: scenarioId,
+        external_ref: externalRef ?? null,
+        status: runResult.failed > 0 ? 'failed' : 'completed',
+        passed: runResult.passed,
+        failed: runResult.failed,
+        skipped: runResult.skipped,
+        total_tests: runResult.totalTests,
+        duration_ms: runResult.duration,
+        report_url: reportUrl ?? null,
+        screenshots,
+        findings: findings.map((r) => ({
+          rule_name: r.ruleName,
+          status: r.status,
+          severity: r.severity,
+          error: r.error,
+          steps: r.stepsJson,
+          validations: r.validationsJson,
+        })),
+      },
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
 
@@ -199,5 +295,35 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
     }
 
     console.error(`[job:${runId}] Run failed:`, message);
+
+    const appUrl = process.env.APP_URL || process.env.AUTH_URL;
+    const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
+    const reportUrl = baseUrl ? `${baseUrl}/runs/${runId}` : null;
+    let screenshots: string[] = [];
+    if (fs.existsSync(runScreenshotDir)) {
+      screenshots = fs
+        .readdirSync(runScreenshotDir)
+        .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
+        .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
+    }
+    await dispatchCallbackWebhook({
+      callbackUrl,
+      callbackSecret,
+      payload: {
+        run_id: runId,
+        scenario_id: scenarioId,
+        external_ref: externalRef ?? null,
+        status: currentRun?.status === 'cancelled' ? 'cancelled' : 'failed',
+        passed: passedCount,
+        failed: failedCount,
+        skipped: skippedCount,
+        total_tests: totalTests,
+        duration_ms: 0,
+        error: message,
+        report_url: reportUrl,
+        screenshots,
+        findings: [],
+      },
+    });
   }
 }

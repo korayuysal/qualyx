@@ -24,13 +24,16 @@ services:
     build: {context: .., dockerfile: deploy/Dockerfile.web}
     restart: unless-stopped
     depends_on: {db: {condition: service_healthy}}
-    env_file: .env  # optional integrations (Jira, Figma)
+    env_file: .env  # optional integrations (Jira, Figma, QUALYX_API_KEY)
     environment: &app
       DATABASE_URL: postgres://qualyx:${POSTGRES_PASSWORD}@db:5432/qualyx
       AUTH_SECRET: ${AUTH_SECRET}
       AUTH_URL: https://${DOMAIN}
       AUTH_TRUST_HOST: "true"
       APP_URL: https://${DOMAIN}
+      QUALYX_SCREENSHOTS_DIR: /var/lib/qualyx/screenshots
+    volumes:
+      - qualyx_screenshots:/var/lib/qualyx/screenshots
     networks: {default: {}, infra: {aliases: [qualyx-web]}}
     mem_limit: 768m
     memswap_limit: 768m
@@ -45,6 +48,7 @@ services:
     volumes:
       # Claude credentials: deploy/claude-home/.claude on the server (see README).
       - ./claude-home:/home/pwuser:ro
+      - qualyx_screenshots:/var/lib/qualyx/screenshots
     mem_limit: 3g
     memswap_limit: 3g
     cpus: "2.0"
@@ -68,3 +72,4 @@ volumes:
   db18_data:
   db_data:
   backups:
+  qualyx_screenshots:

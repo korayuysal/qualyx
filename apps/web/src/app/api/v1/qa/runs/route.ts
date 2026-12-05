@@ -1,0 +1,129 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { db } from '@/lib/db';
+import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
+import { verifyApiOrSession } from '@/lib/api-auth';
+import { deriveScenarioName, schema } from '@qualyx/core';
+import { desc } from 'drizzle-orm';
+
+const CreateQaRunSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  url: z.string().url(),
+  task_description: z.string().trim().min(2).max(8000),
+  acceptance_criteria: z.array(z.string().trim().min(1)).optional(),
+  callback_url: z.string().url().optional(),
+  callback_secret: z.string().max(256).optional(),
+  external_ref: z.string().max(200).optional(),
+  environment: z.string().max(64).optional(),
+});
+
+export async function GET(request: Request) {
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) {
+    return NextResponse.json({ error: 'Unauthorized (provide Bearer QUALYX_API_KEY or session)' }, { status: 401 });
+  }
+
+  const rows = await db
+    .select()
+    .from(schema.runs)
+    .orderBy(desc(schema.runs.startedAt))
+    .limit(25);
+
+  return NextResponse.json({
+    runs: rows.map((r) => ({
+      run_id: r.id,
+      scenario_id: r.scenarioId,
+      status: r.status,
+      total_tests: r.totalTests,
+      passed: r.passed,
+      failed: r.failed,
+      skipped: r.skipped,
+      duration_ms: r.duration,
+      triggered_by: r.triggeredBy,
+      started_at: r.startedAt,
+      completed_at: r.completedAt,
+    })),
+  });
+}
+
+export async function POST(request: Request) {
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) {
+    return NextResponse.json({ error: 'Unauthorized (provide Bearer QUALYX_API_KEY or session)' }, { status: 401 });
+  }
+
+  let parsed;
+  try {
+    parsed = CreateQaRunSchema.parse(await request.json());
+  } catch (err) {
+    return NextResponse.json(
+      { error: 'Invalid QA run request', detail: err instanceof Error ? err.message : String(err) },
+      { status: 400 },
+    );
+  }
+
+  const scenarioName = parsed.name || deriveScenarioName(parsed.task_description, parsed.url);
+  const criteriaBlock =
+    parsed.acceptance_criteria && parsed.acceptance_criteria.length > 0
+      ? `\n\nAcceptance Criteria to verify:\n${parsed.acceptance_criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
+      : '';
+  const fullPrompt =
+    `${parsed.task_description}${criteriaBlock}\n\n` +
+    `After verifying the application UI at ${parsed.url}, check for console errors, broken layouts, ` +
+    `and save a full-page screenshot PNG to the run screenshot directory.`;
+
+  const [scenario] = await db
+    .insert(schema.scenarios)
+    .values({
+      name: scenarioName,
+      description: parsed.external_ref ? `Agentic QA run (${parsed.external_ref})` : 'Agentic QA API run',
+      url: parsed.url,
+      prompt: fullPrompt,
+      createdBy: identity.userId ?? null,
+      updatedBy: identity.userId ?? null,
+    })
+    .returning();
+
+  const [run] = await db
+    .insert(schema.runs)
+    .values({
+      scenarioId: scenario.id,
+      status: 'running',
+      environment: parsed.environment || 'preview',
+      triggeredBy: 'api',
+      triggeredByUser: identity.userId ?? null,
+      resultJson: {
+        _meta: {
+          external_ref: parsed.external_ref || null,
+          callback_url: parsed.callback_url || null,
+          preview_url: parsed.url,
+        },
+      },
+    })
+    .returning();
+
+  const boss = await getBoss();
+  await boss.send(
+    JOB_RUN_SCENARIO,
+    {
+      runId: run.id,
+      scenarioId: scenario.id,
+      callbackUrl: parsed.callback_url,
+      callbackSecret: parsed.callback_secret,
+      externalRef: parsed.external_ref,
+    },
+    { id: run.id },
+  );
+
+  const baseUrl = (process.env.APP_URL || process.env.AUTH_URL || '').replace(/\/$/, '');
+  return NextResponse.json(
+    {
+      run_id: run.id,
+      scenario_id: scenario.id,
+      status: 'running',
+      status_url: `${baseUrl}/api/v1/qa/runs/${run.id}`,
+      report_url: `${baseUrl}/runs/${run.id}`,
+    },
+    { status: 201 },
+  );
+}

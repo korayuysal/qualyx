@@ -8,6 +8,9 @@ export const JOB_SCHEDULE_TICK = 'qualyx-schedule-tick';
 export const RunScenarioJobSchema = z.object({
   runId: z.string().uuid(),
   scenarioId: z.string().uuid(),
+  callbackUrl: z.string().url().optional(),
+  callbackSecret: z.string().optional(),
+  externalRef: z.string().optional(),
 });
 
 export type RunScenarioJob = z.infer<typeof RunScenarioJobSchema>;
