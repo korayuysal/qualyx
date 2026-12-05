@@ -219,8 +219,11 @@ export function extractUrlFromBrief(brief: string): string | null {
   if (fullUrl) {
     return trimTrailingPunctuation(fullUrl[0]);
   }
-  // Remove email addresses before checking for bare domains
-  const withoutEmails = brief.replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, ' ');
+  // Remove email-like tokens before checking for bare domains (linear-time, no regex backtracking)
+  const withoutEmails = brief
+    .split(/\s+/)
+    .filter((tok) => !tok.includes('@'))
+    .join(' ');
   const bareDomain = withoutEmails.match(
     /\b((?:[a-z0-9-]+\.)+(?:com|io|dev|app|net|org|co|ai|eu|cz|de|uk|cloud)(?:\/[^\s,;)>"']*)?)\b/i,
   );
