@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import {
   schema,
@@ -55,9 +57,14 @@ export async function POST(request: Request) {
   if (!identity.authorized) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (!isAdminIdentity(identity)) {
+    return NextResponse.json({ error: 'Admin role required to manage integrations' }, { status: 403 });
+  }
 
-  const raw = await request.json();
-  const parsed = CreateIntegrationSchema.safeParse(raw);
+  const bodyRes = await parseJsonBody(request);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const parsed = CreateIntegrationSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? 'Invalid integration payload' },
@@ -66,17 +73,23 @@ export async function POST(request: Request) {
   }
 
   const normalizedConfig = normalizeChannelConfig(parsed.data.type, parsed.data.config);
-  const cfgError = validateChannelConfig(parsed.data.type, normalizedConfig);
+  const cfgError = await validateChannelConfig(parsed.data.type, normalizedConfig);
   if (cfgError) {
     return NextResponse.json({ error: cfgError }, { status: 400 });
   }
 
-  const configEncrypted = encryptSecret(JSON.stringify(normalizedConfig));
+  const newId = crypto.randomUUID();
+  const configEncrypted = encryptSecret(
+    JSON.stringify(normalizedConfig),
+    undefined,
+    `${newId}:${parsed.data.type}`,
+  );
   const configPreview = buildIntegrationPreview(parsed.data.type, normalizedConfig);
 
   const [created] = await db
     .insert(schema.integrations)
     .values({
+      id: newId,
       type: parsed.data.type,
       name: parsed.data.name,
       enabled: parsed.data.enabled,

@@ -1,5 +1,36 @@
 import { z } from 'zod';
 
+export const HttpUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (val) => {
+      try {
+        const u = new URL(val);
+        return u.protocol === 'http:' || u.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'URL must use http:// or https://' },
+  );
+
+export const HttpsUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (val) => {
+      try {
+        const u = new URL(val);
+        if (u.protocol === 'https:') return true;
+        return (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') && u.protocol === 'http:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Callback URL must use https://' },
+  );
+
 // ============================================================
 // Zod Schemas for Configuration Validation
 // ============================================================
@@ -40,9 +71,9 @@ export const ScreenshotsConfigSchema = z.object({
 
 export const AppSchema = z.object({
   name: z.string().min(1),
-  url: z.string().url(),
+  url: HttpUrlSchema,
   locale: z.string().optional(), // e.g. "cs" (Czech), "en", "de"
-  environments: z.record(z.string().url()).optional(),
+  environments: z.record(HttpUrlSchema).optional(),
   auth: AuthSchema.optional(),
   screenshots: ScreenshotsConfigSchema.optional(),
   setup: z.array(z.string()).optional(), // Setup steps to run before rules

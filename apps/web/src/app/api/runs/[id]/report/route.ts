@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { verifyApiOrSession, getScreenshotsRoot } from '@/lib/api-auth';
+import { getAppBaseUrl, isValidUuid } from '@/lib/http';
+import { isHttpUrl, schema } from '@qualyx/core';
 import { db } from '@/lib/db';
-import { schema } from '@qualyx/core';
 import { asc, desc, eq } from 'drizzle-orm';
 
 function esc(str: string): string {
@@ -11,14 +12,22 @@ function esc(str: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function fmtDuration(ms: number | null): string {
   if (!ms) return '-';
   if (ms < 1000) return `${ms}ms`;
-  const s = (ms / 1000).toFixed(1);
-  return `${s}s`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function extractExecutionError(resultJson: unknown): string | null {
+  if (resultJson && typeof resultJson === 'object' && 'error' in resultJson) {
+    const err = (resultJson as { error?: unknown }).error;
+    if (typeof err === 'string' && err.trim()) return err;
+  }
+  return null;
 }
 
 export async function GET(
@@ -31,6 +40,10 @@ export async function GET(
   }
 
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Run not found' }, { status: 404 });
+  }
+
   const format = new URL(request.url).searchParams.get('format') || 'html';
 
   const [run] = await db
@@ -67,7 +80,7 @@ export async function GET(
     .where(eq(schema.notificationDeliveries.runId, id))
     .orderBy(desc(schema.notificationDeliveries.deliveredAt));
 
-  const appUrl = (process.env.APP_URL || process.env.AUTH_URL || '').replace(/\/$/, '');
+  const appUrl = getAppBaseUrl();
   const shotDir = path.join(getScreenshotsRoot(), id);
   let screenshots: string[] = [];
   if (fs.existsSync(shotDir)) {
@@ -77,6 +90,9 @@ export async function GET(
       .map((f) => `${appUrl}/api/v1/qa/runs/${id}/screenshots/${encodeURIComponent(f)}`);
   }
 
+  const executionError = extractExecutionError(run.resultJson);
+  const isFailed = run.status === 'failed' || run.failed > 0;
+  const isPassed = run.status === 'completed' && run.failed === 0;
   const passRate = run.totalTests > 0 ? Math.round((run.passed / run.totalTests) * 100) : 0;
 
   if (format === 'json') {
@@ -85,6 +101,8 @@ export async function GET(
       scenario_name: scenarioName,
       target_url: scenarioUrl,
       status: run.status,
+      outcome: run.status === 'running' ? 'running' : run.status === 'cancelled' ? 'cancelled' : isFailed ? 'failed' : 'passed',
+      execution_error: executionError,
       pass_rate: passRate,
       total_tests: run.totalTests,
       passed: run.passed,
@@ -117,10 +135,30 @@ export async function GET(
     });
   }
 
-  const passedBadge = run.failed === 0 && run.status === 'completed';
-  const accentColor = run.status === 'running' ? '#eab308' : passedBadge ? '#10b981' : '#ef4444';
+  const accentColor =
+    run.status === 'running'
+      ? '#eab308'
+      : run.status === 'cancelled'
+      ? '#64748b'
+      : isPassed
+      ? '#10b981'
+      : '#ef4444';
   const statusLabel =
-    run.status === 'running' ? 'RUNNING' : run.status === 'cancelled' ? 'CANCELLED' : run.failed > 0 ? 'FAILED' : 'PASSED';
+    run.status === 'running'
+      ? 'RUNNING'
+      : run.status === 'cancelled'
+      ? 'CANCELLED'
+      : isFailed
+      ? 'FAILED'
+      : 'PASSED';
+  const badgeClass = isPassed ? 'passed' : isFailed ? 'failed' : 'skipped';
+
+  const safeTargetHtml =
+    scenarioUrl && isHttpUrl(scenarioUrl)
+      ? ` · Target: <a href="${esc(scenarioUrl)}" rel="noopener noreferrer" style="color:#60a5fa">${esc(scenarioUrl)}</a>`
+      : scenarioUrl
+      ? ` · Target: ${esc(scenarioUrl)}`
+      : '';
 
   const testRowsHtml = results
     .map((r) => {
@@ -144,7 +182,7 @@ export async function GET(
         <div class="card">
           <div class="row-head">
             <div>
-              <span class="pill ${r.status}">${esc(r.status.toUpperCase())}</span>
+              <span class="pill ${esc(r.status)}">${esc(r.status.toUpperCase())}</span>
               <strong>${esc(r.ruleName)}</strong>
               <span class="muted">${esc(r.appName)} · ${esc(r.severity)}</span>
             </div>
@@ -161,7 +199,7 @@ export async function GET(
   const deliveriesHtml = deliveries
     .map(
       (d) =>
-        `<tr><td>${esc(d.channelType.toUpperCase())}</td><td>${esc(d.channelName)}</td><td><span class="pill ${d.status === 'sent' ? 'passed' : d.status === 'failed' ? 'failed' : 'skipped'}">${esc(d.status.toUpperCase())}</span></td><td>${esc(d.error || '—')}</td><td>${esc(d.deliveredAt.toLocaleString())}</td></tr>`,
+        `<tr><td>${esc(d.channelType.toUpperCase())}</td><td>${esc(d.channelName)}</td><td><span class="pill ${d.status === 'sent' ? 'passed' : d.status === 'failed' ? 'failed' : 'skipped'}">${esc(d.status.toUpperCase())}</span></td><td>${esc(d.error || '—')}</td><td>${esc(d.deliveredAt.toISOString())}</td></tr>`,
     )
     .join('');
 
@@ -205,12 +243,12 @@ export async function GET(
         <div>
           <h1>${esc(scenarioName)}</h1>
           <div class="muted">
-            Run ID: ${esc(run.id)} · Triggered: ${esc(run.triggeredBy)} · Started: ${esc(run.startedAt.toLocaleString())}
-            ${scenarioUrl ? ` · Target: <a href="${esc(scenarioUrl)}" style="color:#60a5fa">${esc(scenarioUrl)}</a>` : ''}
+            Run ID: ${esc(run.id)} · Triggered: ${esc(run.triggeredBy)} · Started: ${esc(run.startedAt.toISOString())}${safeTargetHtml}
           </div>
         </div>
-        <span class="pill ${passedBadge ? 'passed' : 'failed'}" style="font-size:13px;padding:4px 12px">${statusLabel}</span>
+        <span class="pill ${badgeClass}" style="font-size:13px;padding:4px 12px">${statusLabel}</span>
       </div>
+      ${executionError ? `<pre class="err">${esc(executionError)}</pre>` : ''}
       <div class="stats">
         <div class="stat"><div class="stat-v">${run.totalTests}</div><div class="stat-l">Total Checks</div></div>
         <div class="stat"><div class="stat-v" style="color:#10b981">${run.passed}</div><div class="stat-l">Passed</div></div>
@@ -226,12 +264,12 @@ export async function GET(
     ${deliveries.length > 0 ? `
       <h2>Notification Deliveries (${deliveries.length})</h2>
       <table>
-        <thead><tr><th>Channel</th><th>Name</th><th>Status</th><th>Details</th><th>Delivered</th></tr></thead>
+        <thead><tr><th>Channel</th><th>Name</th><th>Status</th><th>Details</th><th>Delivered (UTC)</th></tr></thead>
         <tbody>${deliveriesHtml}</tbody>
       </table>
     ` : ''}
 
-    <div class="footer">Generated by Qualyx Agentic QA Platform</div>
+    <div class="footer">Qualyx QA Report</div>
   </div>
 </body>
 </html>`;
@@ -241,6 +279,8 @@ export async function GET(
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Disposition': `inline; filename="qualyx-report-${id.slice(0, 8)}.html"`,
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:;",
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

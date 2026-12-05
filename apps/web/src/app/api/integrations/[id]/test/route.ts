@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { getAppBaseUrl, isValidUuid } from '@/lib/http';
 import { db } from '@/lib/db';
 import {
   schema,
@@ -16,8 +17,15 @@ export async function POST(
   if (!identity.authorized) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (!isAdminIdentity(identity)) {
+    return NextResponse.json({ error: 'Admin role required to test integrations' }, { status: 403 });
+  }
 
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
+  }
+
   const [row] = await db
     .select()
     .from(schema.integrations)
@@ -28,13 +36,19 @@ export async function POST(
 
   let config: Record<string, unknown>;
   try {
-    config = JSON.parse(decryptSecret(row.configEncrypted)) as Record<string, unknown>;
+    let decrypted: string;
+    try {
+      decrypted = decryptSecret(row.configEncrypted, undefined, `${row.id}:${row.type}`);
+    } catch {
+      decrypted = decryptSecret(row.configEncrypted);
+    }
+    config = JSON.parse(decrypted) as Record<string, unknown>;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to decrypt credentials';
     return NextResponse.json({ ok: false, error: message }, { status: 500 });
   }
 
-  const appUrl = (process.env.APP_URL || process.env.AUTH_URL || 'https://qualyx.korayuysal.com').replace(/\/$/, '');
+  const appUrl = getAppBaseUrl();
   const outcome = await sendTestIntegrationNotification(
     {
       id: row.id,
@@ -44,7 +58,7 @@ export async function POST(
       notifyOn: row.notifyOn,
       config,
     },
-    `${appUrl}/integrations`,
+    appUrl ? `${appUrl}/integrations` : undefined,
   );
 
   const now = new Date();

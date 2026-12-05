@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { verifyApiOrSession } from '@/lib/api-auth';
+import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { compileQaBriefToFlow, schema } from '@qualyx/core';
 import { previewNextRuns, validateCron } from '@/lib/cron';
@@ -17,8 +18,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const raw = await request.json();
-  const parsed = CompileBodySchema.safeParse(raw);
+  const bodyRes = await parseJsonBody(request);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const parsed = CompileBodySchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? 'Invalid brief' },
@@ -32,7 +35,6 @@ export async function POST(request: Request) {
     name: parsed.data.name || undefined,
   });
 
-  // Match requested channel types against configured enabled integrations
   const allIntegrations = await db.select().from(schema.integrations);
   const enabledIntegrations = allIntegrations.filter((i) => i.enabled);
   const matchedIds = new Set<string>();

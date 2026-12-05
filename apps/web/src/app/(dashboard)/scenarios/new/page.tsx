@@ -78,6 +78,7 @@ export default function NewScenarioPage() {
   // Editable flow state
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [urlManual, setUrlManual] = useState(false);
   const [severity, setSeverity] = useState<'critical' | 'high' | 'medium' | 'low'>('medium');
   const [steps, setSteps] = useState<string[]>([]);
   const [validations, setValidations] = useState<string[]>([]);
@@ -109,7 +110,7 @@ export default function NewScenarioPage() {
       .catch(() => {});
   }, []);
 
-  async function handleCompile(sourceBrief?: string) {
+  async function handleCompile(sourceBrief?: string, resetInferred = false) {
     const text = (sourceBrief ?? brief).trim();
     if (text.length < 3) {
       setError('Describe what you want to test first.');
@@ -117,11 +118,13 @@ export default function NewScenarioPage() {
     }
     setCompiling(true);
     setError('');
+    const overrideUrl = !resetInferred && urlManual && url ? url : undefined;
+    const overrideName = !resetInferred && name ? name : undefined;
     try {
       const res = await fetch('/api/v1/qa/flows/compile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brief: text, url: url || undefined, name: name || undefined }),
+        body: JSON.stringify({ brief: text, url: overrideUrl, name: overrideName }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -132,7 +135,12 @@ export default function NewScenarioPage() {
       const f: CompiledPlan = data.flow;
       setPlan(f);
       setName(f.name);
-      if (f.url) setUrl(f.url);
+      if (resetInferred || !urlManual) {
+        setUrl(f.url || '');
+        setUrlManual(false);
+      } else if (f.url) {
+        setUrl(f.url);
+      }
       setSeverity(f.severity);
       setSteps(f.steps);
       setValidations(f.validations);
@@ -184,6 +192,18 @@ export default function NewScenarioPage() {
         return;
       }
       const { id } = await res.json();
+      if (runNow) {
+        const runRes = await fetch('/api/runs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scenarioId: id }),
+        });
+        if (runRes.ok) {
+          const { runId } = await runRes.json();
+          router.push(`/runs/${runId}`);
+          return;
+        }
+      }
       router.push(`/scenarios/${id}`);
       return;
     }
@@ -258,7 +278,8 @@ export default function NewScenarioPage() {
                     type="button"
                     onClick={() => {
                       setBrief(ex.brief);
-                      handleCompile(ex.brief);
+                      setUrlManual(false);
+                      handleCompile(ex.brief, true);
                     }}
                     className="rounded-full border border-gray-700 bg-gray-950 px-2.5 py-1 text-xs text-gray-300 hover:border-blue-600 hover:text-white"
                   >
@@ -319,7 +340,10 @@ export default function NewScenarioPage() {
                 <input
                   type="url"
                   value={url}
-                  onChange={(e) => setUrl(e.target.value)}
+                  onChange={(e) => {
+                    setUrl(e.target.value);
+                    setUrlManual(e.target.value.trim().length > 0);
+                  }}
                   className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
                   placeholder="https://app.example.com"
                 />

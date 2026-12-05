@@ -1,4 +1,5 @@
 import type { RunResult, TeamsConfig, QualyxConfig } from '../types/index.js';
+import { safeOutboundFetch } from '../url-guard.js';
 
 /**
  * Microsoft Teams Adaptive Card structure
@@ -222,7 +223,7 @@ export class TeamsNotifier {
 
     const message = this.buildMessage(runResult, organizationName, reportUrl);
 
-    const response = await fetch(this.config.webhook_url, {
+    const response = await safeOutboundFetch(this.config.webhook_url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -231,8 +232,7 @@ export class TeamsNotifier {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Teams notification failed: ${response.status} ${errorText}`);
+      throw new Error(`Teams notification failed: HTTP ${response.status}`);
     }
   }
 }

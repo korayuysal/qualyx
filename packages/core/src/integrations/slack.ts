@@ -1,4 +1,12 @@
 import type { RunResult, SlackConfig, QualyxConfig } from '../types/index.js';
+import { safeOutboundFetch } from '../url-guard.js';
+
+function escapeSlackMrkdwn(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 export interface SlackMessage {
   text: string;
@@ -103,11 +111,11 @@ export class SlackNotifier {
         fields: [
           {
             type: 'mrkdwn',
-            text: `*Organization:*\n${organizationName}`,
+            text: `*Organization:*\n${escapeSlackMrkdwn(organizationName)}`,
           },
           {
             type: 'mrkdwn',
-            text: `*Environment:*\n${runResult.environment}`,
+            text: `*Environment:*\n${escapeSlackMrkdwn(runResult.environment)}`,
           },
           {
             type: 'mrkdwn',
@@ -147,7 +155,7 @@ export class SlackNotifier {
       const failedTests = runResult.results.filter(r => r.status === 'failed');
       const failedTestsList = failedTests
         .slice(0, 5) // Limit to 5 failures
-        .map(t => `• *${t.ruleName}* (${t.appName}): ${t.error || 'Unknown error'}`)
+        .map(t => `• *${escapeSlackMrkdwn(t.ruleName)}* (${escapeSlackMrkdwn(t.appName)}): ${escapeSlackMrkdwn((t.error || 'Unknown error').slice(0, 280))}`)
         .join('\n');
 
       blocks.push({
@@ -212,7 +220,7 @@ export class SlackNotifier {
 
     const message = this.buildMessage(runResult, organizationName, reportUrl);
 
-    const response = await fetch(this.config.webhook_url, {
+    const response = await safeOutboundFetch(this.config.webhook_url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -221,8 +229,7 @@ export class SlackNotifier {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Slack notification failed: ${response.status} ${errorText}`);
+      throw new Error(`Slack notification failed: HTTP ${response.status}`);
     }
   }
 }

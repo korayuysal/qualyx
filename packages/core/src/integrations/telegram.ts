@@ -1,4 +1,5 @@
 import type { RunResult, TelegramConfig, QualyxConfig } from '../types/index.js';
+import { isHttpUrl, safeOutboundFetch } from '../url-guard.js';
 
 export interface TelegramMessagePayload {
   chat_id: string;
@@ -7,6 +8,9 @@ export interface TelegramMessagePayload {
   disable_web_page_preview?: boolean;
   message_thread_id?: number;
 }
+
+const MAX_TELEGRAM_TEXT_LENGTH = 3950;
+const MAX_ERROR_SNIPPET_LENGTH = 280;
 
 function escapeHtml(input: string): string {
   return input
@@ -22,6 +26,11 @@ function formatDuration(ms: number): string {
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   return `${minutes}m ${seconds % 60}s`;
+}
+
+function truncateText(input: string, maxLen: number): string {
+  if (input.length <= maxLen) return input;
+  return `${input.slice(0, maxLen - 1)}…`;
 }
 
 /**
@@ -51,7 +60,7 @@ export class TelegramNotifier {
 
     const lines: string[] = [
       `${icon} <b>Qualyx QA Run ${statusText}</b>`,
-      `<b>Scenario:</b> ${escapeHtml(organizationName)}`,
+      `<b>Scenario:</b> ${escapeHtml(truncateText(organizationName, 160))}`,
       `<b>Environment:</b> ${escapeHtml(runResult.environment)}`,
       `<b>Results:</b> ${runResult.passed}/${runResult.totalTests} passed (${passRate}%) · ${runResult.failed} failed · ${formatDuration(runResult.duration)}`,
     ];
@@ -62,7 +71,9 @@ export class TelegramNotifier {
         lines.push('');
         lines.push('<b>Failed Checks:</b>');
         for (const t of failedTests.slice(0, 5)) {
-          lines.push(`• <b>${escapeHtml(t.ruleName)}</b>: ${escapeHtml(t.error || 'Check failed')}`);
+          const safeName = escapeHtml(truncateText(t.ruleName, 120));
+          const safeErr = escapeHtml(truncateText(t.error || 'Check failed', MAX_ERROR_SNIPPET_LENGTH));
+          lines.push(`• <b>${safeName}</b>: ${safeErr}`);
         }
         if (failedTests.length > 5) {
           lines.push(`<i>…and ${failedTests.length - 5} more</i>`);
@@ -70,14 +81,33 @@ export class TelegramNotifier {
       }
     }
 
-    if (reportUrl) {
-      lines.push('');
-      lines.push(`📄 <a href="${escapeHtml(reportUrl)}">Open Full QA Report</a>`);
+    const safeReportLine =
+      reportUrl && isHttpUrl(reportUrl)
+        ? `\n\n📄 <a href="${escapeHtml(reportUrl)}">Open Full QA Report</a>`
+        : '';
+
+    // Assemble lines strictly within Telegram's 4096-char limit without ever slicing mid-HTML tag or entity
+    const maxMainLen = MAX_TELEGRAM_TEXT_LENGTH - safeReportLine.length;
+    const kept: string[] = [];
+    let currentLen = 0;
+    for (const line of lines) {
+      const addLen = kept.length === 0 ? line.length : line.length + 1;
+      if (currentLen + addLen <= maxMainLen) {
+        kept.push(line);
+        currentLen += addLen;
+      } else {
+        const suffix = '\n<i>…truncated</i>';
+        if (currentLen + suffix.length <= maxMainLen) {
+          kept.push('<i>…truncated</i>');
+        }
+        break;
+      }
     }
+    const text = kept.join('\n') + safeReportLine;
 
     const payload: TelegramMessagePayload = {
       chat_id: this.config.chat_id,
-      text: lines.join('\n'),
+      text,
       parse_mode: 'HTML',
       disable_web_page_preview: false,
     };
@@ -98,33 +128,20 @@ export class TelegramNotifier {
     await this.dispatchPayload(payload);
   }
 
-  async sendRawText(htmlText: string): Promise<void> {
-    const payload: TelegramMessagePayload = {
-      chat_id: this.config.chat_id,
-      text: htmlText,
-      parse_mode: 'HTML',
-    };
-    if (this.config.message_thread_id !== undefined && this.config.message_thread_id !== '') {
-      const threadNum = Number(this.config.message_thread_id);
-      if (Number.isInteger(threadNum) && threadNum > 0) {
-        payload.message_thread_id = threadNum;
-      }
-    }
-    await this.dispatchPayload(payload);
-  }
-
   private async dispatchPayload(payload: TelegramMessagePayload): Promise<void> {
+    if (!/^[A-Za-z0-9:_-]+$/.test(this.config.bot_token)) {
+      throw new Error('Invalid Telegram bot_token format');
+    }
     const base = (this.config.api_base_url || 'https://api.telegram.org').replace(/\/$/, '');
     const endpoint = `${base}/bot${this.config.bot_token}/sendMessage`;
-    const response = await fetch(endpoint, {
+    const response = await safeOutboundFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Telegram notification failed: ${response.status} ${errorText}`);
+      throw new Error(`Telegram notification failed: HTTP ${response.status}`);
     }
   }
 }

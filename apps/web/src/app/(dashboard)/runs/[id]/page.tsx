@@ -5,6 +5,7 @@ import { schema } from '@qualyx/core';
 import { eq, asc, desc } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { getScreenshotsRoot } from '@/lib/api-auth';
+import { isValidUuid } from '@/lib/http';
 import { RunDetail } from './run-detail';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,7 @@ export default async function RunDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  if (!isValidUuid(id)) notFound();
 
   const [run] = await db
     .select()
@@ -71,6 +73,11 @@ export default async function RunDetailPage({
         }))
     : [];
 
+  const executionError =
+    run.resultJson && typeof run.resultJson === 'object' && 'error' in run.resultJson
+      ? String((run.resultJson as { error?: unknown }).error || '') || null
+      : null;
+
   return (
     <div className="space-y-6">
       <RunDetail
@@ -78,6 +85,7 @@ export default async function RunDetailPage({
           id: run.id,
           scenarioId: run.scenarioId,
           status: run.status,
+          executionError,
           totalTests: run.totalTests,
           passed: run.passed,
           failed: run.failed,

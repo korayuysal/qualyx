@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { verifyApiOrSession, getScreenshotsRoot } from '@/lib/api-auth';
+import { isAdminIdentity, verifyApiOrSession, getScreenshotsRoot } from '@/lib/api-auth';
+import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
 import { computeNextRunAt, validateCron } from '@/lib/cron';
 import {
+  HttpUrlSchema,
+  HttpsUrlSchema,
   compileQaBriefToFlow,
   decryptSecret,
   deriveScenarioName,
@@ -30,10 +33,10 @@ const MCP_TOOLS = [
           description:
             'Plain-English description including URL, steps, validations, optional schedule (e.g. "weekdays at 9am"), and channels (e.g. "alert Slack and Telegram on failure")',
         },
-        url: { type: 'string', description: 'Optional explicit target URL if not inside brief' },
+        url: { type: 'string', description: 'Optional explicit target http(s) URL if not inside brief' },
         name: { type: 'string', description: 'Optional scenario name' },
         run_now: { type: 'boolean', description: 'Whether to start an immediate Playwright run (default false)' },
-        callback_url: { type: 'string', description: 'Optional webhook URL to receive completion report' },
+        callback_url: { type: 'string', description: 'Optional https webhook URL to receive completion report' },
         external_ref: { type: 'string', description: 'External task ID or code (e.g. WOS-101)' },
       },
     },
@@ -47,7 +50,7 @@ const MCP_TOOLS = [
       required: ['url', 'task_description'],
       properties: {
         name: { type: 'string', description: 'Short scenario title' },
-        url: { type: 'string', description: 'Target preview or staging URL to test' },
+        url: { type: 'string', description: 'Target preview or staging http(s) URL to test' },
         task_description: { type: 'string', description: 'Plain-English description of what to test' },
         acceptance_criteria: {
           type: 'array',
@@ -72,7 +75,7 @@ const MCP_TOOLS = [
         notification_channel_ids: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional list of Qualyx integration IDs to notify',
+          description: 'Optional list of Qualyx integration UUIDs to notify',
         },
       },
     },
@@ -114,6 +117,14 @@ const MCP_TOOLS = [
   },
 ];
 
+function extractExecutionError(resultJson: unknown): string | undefined {
+  if (resultJson && typeof resultJson === 'object' && 'error' in resultJson) {
+    const err = (resultJson as { error?: unknown }).error;
+    if (typeof err === 'string' && err.trim()) return err;
+  }
+  return undefined;
+}
+
 export async function POST(request: Request) {
   const identity = await verifyApiOrSession(request);
   if (!identity.authorized) {
@@ -123,11 +134,23 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = await request.json();
+  const bodyRes = await parseJsonBody<{
+    id?: string | number | null;
+    method?: string;
+    params?: Record<string, unknown>;
+  }>(request);
+  if (!bodyRes.ok) {
+    return NextResponse.json(
+      { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON payload' } },
+      { status: 400 },
+    );
+  }
+
+  const body = bodyRes.data;
   const id = body?.id ?? 1;
   const method = String(body?.method || '');
   const params = (body?.params || {}) as Record<string, unknown>;
-  const appUrl = (process.env.APP_URL || process.env.AUTH_URL || 'https://qualyx.korayuysal.com').replace(/\/$/, '');
+  const appUrl = getAppBaseUrl();
 
   if (method === 'initialize') {
     return NextResponse.json({
@@ -158,16 +181,34 @@ export async function POST(request: Request) {
           error: { code: -32602, message: 'brief is required' },
         });
       }
-      const compiled = compileQaBriefToFlow({
-        brief,
-        url: typeof args.url === 'string' ? args.url : undefined,
-        name: typeof args.name === 'string' ? args.name : undefined,
-      });
-      if (!compiled.url) {
+      const explicitUrl = typeof args.url === 'string' && args.url.trim() ? args.url.trim() : undefined;
+      if (explicitUrl && !HttpUrlSchema.safeParse(explicitUrl).success) {
         return NextResponse.json({
           jsonrpc: '2.0',
           id,
-          error: { code: -32602, message: 'No URL found in brief; pass url argument' },
+          error: { code: -32602, message: 'url must be a valid http:// or https:// URL' },
+        });
+      }
+      const callbackUrl =
+        typeof args.callback_url === 'string' && args.callback_url.trim() ? args.callback_url.trim() : undefined;
+      if (callbackUrl && !HttpsUrlSchema.safeParse(callbackUrl).success) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'callback_url must be a valid https:// URL' },
+        });
+      }
+
+      const compiled = compileQaBriefToFlow({
+        brief,
+        url: explicitUrl,
+        name: typeof args.name === 'string' ? args.name : undefined,
+      });
+      if (!compiled.url || !HttpUrlSchema.safeParse(compiled.url).success) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'No valid http(s) URL found in brief; pass url argument' },
         });
       }
 
@@ -188,56 +229,84 @@ export async function POST(request: Request) {
       }
       const channelIds = Array.from(matchedIds);
 
-      const [scenario] = await db
-        .insert(schema.scenarios)
-        .values({
-          name: compiled.name,
-          description: compiled.summary,
-          prompt: compiled.prompt,
-          url: compiled.url,
-          severity: compiled.severity,
-          stepsJson: compiled.steps,
-          validationsJson: compiled.validations,
-          notificationChannelIds: channelIds,
-          notifyOn: compiled.notifyOn,
-        })
-        .returning();
+      const validSchedule =
+        compiled.schedule && validateCron(compiled.schedule.cronExpression).valid
+          ? compiled.schedule
+          : null;
 
-      let scheduleId: string | null = null;
-      if (compiled.schedule && validateCron(compiled.schedule.cronExpression).valid) {
-        const [sched] = await db
-          .insert(schema.schedules)
+      const { scenario, scheduleId, runId } = await db.transaction(async (tx) => {
+        const [sc] = await tx
+          .insert(schema.scenarios)
           .values({
-            scenarioId: scenario.id,
-            cronExpression: compiled.schedule.cronExpression,
-            humanSchedule: compiled.schedule.humanLabel,
+            name: compiled.name,
+            description: compiled.summary,
+            prompt: compiled.prompt,
+            url: compiled.url!,
+            severity: compiled.severity,
+            stepsJson: compiled.steps,
+            validationsJson: compiled.validations,
             notificationChannelIds: channelIds,
-            enabled: true,
-            nextRunAt: computeNextRunAt(compiled.schedule.cronExpression),
+            notifyOn: compiled.notifyOn,
           })
           .returning();
-        scheduleId = sched.id;
-      }
 
-      let runId: string | null = null;
-      if (args.run_now === true) {
-        const [run] = await db
-          .insert(schema.runs)
-          .values({ scenarioId: scenario.id, status: 'running', triggeredBy: 'api' })
-          .returning();
-        runId = run.id;
-        const boss = await getBoss();
-        await boss.send(
-          JOB_RUN_SCENARIO,
-          {
-            runId: run.id,
-            scenarioId: scenario.id,
-            callbackUrl: typeof args.callback_url === 'string' ? args.callback_url : undefined,
-            externalRef: typeof args.external_ref === 'string' ? args.external_ref : undefined,
-            notificationChannelIds: channelIds,
-          },
-          { id: run.id },
-        );
+        let schedId: string | null = null;
+        if (validSchedule) {
+          const [sched] = await tx
+            .insert(schema.schedules)
+            .values({
+              scenarioId: sc.id,
+              cronExpression: validSchedule.cronExpression,
+              humanSchedule: validSchedule.humanLabel,
+              notificationChannelIds: channelIds,
+              enabled: true,
+              nextRunAt: computeNextRunAt(validSchedule.cronExpression),
+            })
+            .returning();
+          schedId = sched.id;
+        }
+
+        let createdRunId: string | null = null;
+        if (args.run_now === true) {
+          const [run] = await tx
+            .insert(schema.runs)
+            .values({ scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
+            .returning();
+          createdRunId = run.id;
+        }
+
+        return { scenario: sc, scheduleId: schedId, runId: createdRunId };
+      });
+
+      if (runId) {
+        try {
+          const boss = await getBoss();
+          await boss.send(
+            JOB_RUN_SCENARIO,
+            {
+              runId,
+              scenarioId: scenario.id,
+              callbackUrl,
+              externalRef: typeof args.external_ref === 'string' ? args.external_ref : undefined,
+              notificationChannelIds: channelIds,
+            },
+            { id: runId },
+          );
+        } catch (err) {
+          await db
+            .update(schema.runs)
+            .set({
+              status: 'failed',
+              completedAt: new Date(),
+              resultJson: { error: err instanceof Error ? err.message : 'Queue dispatch failed' },
+            })
+            .where(eq(schema.runs.id, runId));
+          return NextResponse.json({
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32000, message: 'Scenario saved, but failed to enqueue run' },
+          });
+        }
       }
 
       return NextResponse.json({
@@ -251,7 +320,7 @@ export async function POST(request: Request) {
                 scenario_id: scenario.id,
                 schedule_id: scheduleId,
                 run_id: runId,
-                report_url: runId ? `${appUrl}/runs/${runId}` : null,
+                report_url: runId ? (appUrl ? `${appUrl}/runs/${runId}` : `/runs/${runId}`) : null,
                 compiled_flow: compiled,
                 matched_channel_ids: channelIds,
               }),
@@ -262,15 +331,25 @@ export async function POST(request: Request) {
     }
 
     if (toolName === 'qualyx.run_qa_test') {
-      const url = String(args.url || '');
-      const taskDescription = String(args.task_description || '');
-      if (!url || !taskDescription) {
+      const url = String(args.url || '').trim();
+      const taskDescription = String(args.task_description || '').trim();
+      if (!url || !taskDescription || !HttpUrlSchema.safeParse(url).success) {
         return NextResponse.json({
           jsonrpc: '2.0',
           id,
-          error: { code: -32602, message: 'url and task_description are required' },
+          error: { code: -32602, message: 'Valid http(s) url and task_description are required' },
         });
       }
+      const callbackUrl =
+        typeof args.callback_url === 'string' && args.callback_url.trim() ? args.callback_url.trim() : undefined;
+      if (callbackUrl && !HttpsUrlSchema.safeParse(callbackUrl).success) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'callback_url must be a valid https:// URL' },
+        });
+      }
+
       const criteria = Array.isArray(args.acceptance_criteria)
         ? args.acceptance_criteria.map(String)
         : [];
@@ -286,23 +365,27 @@ export async function POST(request: Request) {
           ? `${taskDescription}\n\nAcceptance Criteria:\n${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
           : compiled.prompt;
 
-      const [scenario] = await db
-        .insert(schema.scenarios)
-        .values({
-          name,
-          url,
-          prompt,
-          severity: compiled.severity,
-          stepsJson: compiled.steps,
-          validationsJson: validations,
-          description: 'Triggered via Qualyx MCP',
-        })
-        .returning();
+      const { scenario, run } = await db.transaction(async (tx) => {
+        const [sc] = await tx
+          .insert(schema.scenarios)
+          .values({
+            name,
+            url,
+            prompt,
+            severity: compiled.severity,
+            stepsJson: compiled.steps,
+            validationsJson: validations,
+            description: 'Triggered via Qualyx MCP',
+          })
+          .returning();
 
-      const [run] = await db
-        .insert(schema.runs)
-        .values({ scenarioId: scenario.id, status: 'running', triggeredBy: 'api' })
-        .returning();
+        const [r] = await tx
+          .insert(schema.runs)
+          .values({ scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
+          .returning();
+
+        return { scenario: sc, run: r };
+      });
 
       const boss = await getBoss();
       await boss.send(
@@ -310,7 +393,7 @@ export async function POST(request: Request) {
         {
           runId: run.id,
           scenarioId: scenario.id,
-          callbackUrl: typeof args.callback_url === 'string' ? args.callback_url : undefined,
+          callbackUrl,
           externalRef: typeof args.external_ref === 'string' ? args.external_ref : undefined,
         },
         { id: run.id },
@@ -327,7 +410,7 @@ export async function POST(request: Request) {
                 run_id: run.id,
                 scenario_id: scenario.id,
                 status: 'running',
-                report_url: `${appUrl}/runs/${run.id}`,
+                report_url: appUrl ? `${appUrl}/runs/${run.id}` : `/runs/${run.id}`,
               }),
             },
           ],
@@ -338,19 +421,50 @@ export async function POST(request: Request) {
     if (toolName === 'qualyx.schedule_qa_flow') {
       const scenarioId = String(args.scenario_id || '');
       const scheduleText = String(args.schedule || '').trim();
-      const parsed = parseNaturalSchedule(scheduleText);
-      const cron = parsed?.cronExpression ?? scheduleText;
-      const cronCheck = validateCron(cron);
-      if (!scenarioId || !cronCheck.valid) {
+      if (!isValidUuid(scenarioId)) {
         return NextResponse.json({
           jsonrpc: '2.0',
           id,
-          error: { code: -32602, message: 'Valid scenario_id and schedule are required' },
+          error: { code: -32602, message: 'Valid scenario_id UUID is required' },
         });
       }
-      const channelIds = Array.isArray(args.notification_channel_ids)
-        ? args.notification_channel_ids.map(String)
+
+      const [existingScenario] = await db
+        .select({ id: schema.scenarios.id })
+        .from(schema.scenarios)
+        .where(eq(schema.scenarios.id, scenarioId))
+        .limit(1);
+      if (!existingScenario) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32004, message: 'Scenario not found' },
+        });
+      }
+
+      const parsed = parseNaturalSchedule(scheduleText);
+      const cron = parsed?.cronExpression ?? scheduleText;
+      const cronCheck = validateCron(cron);
+      if (!cronCheck.valid) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: `Invalid schedule: ${cronCheck.error}` },
+        });
+      }
+
+      const rawChannels = Array.isArray(args.notification_channel_ids)
+        ? args.notification_channel_ids
         : [];
+      const channelIds = rawChannels.filter(isValidUuid).slice(0, 20);
+      if (rawChannels.length !== channelIds.length) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'All notification_channel_ids must be valid UUIDs' },
+        });
+      }
+
       const [created] = await db
         .insert(schema.schedules)
         .values({
@@ -384,6 +498,9 @@ export async function POST(request: Request) {
 
     if (toolName === 'qualyx.get_qa_report') {
       const runId = String(args.run_id || '');
+      if (!isValidUuid(runId)) {
+        return NextResponse.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Valid run_id UUID required' } });
+      }
       const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId)).limit(1);
       if (!run) {
         return NextResponse.json({ jsonrpc: '2.0', id, error: { code: -32004, message: 'Run not found' } });
@@ -416,12 +533,15 @@ export async function POST(request: Request) {
               text: JSON.stringify({
                 run_id: run.id,
                 status: run.status,
+                execution_error: extractExecutionError(run.resultJson) ?? null,
                 passed: run.passed,
                 failed: run.failed,
                 total_tests: run.totalTests,
                 duration_ms: run.duration,
-                report_url: `${appUrl}/runs/${run.id}`,
-                html_report_url: `${appUrl}/api/runs/${run.id}/report?format=html`,
+                report_url: appUrl ? `${appUrl}/runs/${run.id}` : `/runs/${run.id}`,
+                html_report_url: appUrl
+                  ? `${appUrl}/api/runs/${run.id}/report?format=html`
+                  : `/api/runs/${run.id}/report?format=html`,
                 screenshots,
                 findings: results.map((r) => ({
                   rule_name: r.ruleName,
@@ -475,7 +595,7 @@ export async function POST(request: Request) {
                   passed: r.passed,
                   failed: r.failed,
                   total_tests: r.totalTests,
-                  report_url: `${appUrl}/runs/${r.id}`,
+                  report_url: appUrl ? `${appUrl}/runs/${r.id}` : `/runs/${r.id}`,
                   started_at: r.startedAt,
                 })),
               ),
@@ -515,8 +635,23 @@ export async function POST(request: Request) {
     }
 
     if (toolName === 'qualyx.send_run_report') {
+      if (!isAdminIdentity(identity)) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32003, message: 'Admin role or API key required' },
+        });
+      }
       const runId = String(args.run_id || '');
       const integrationId = String(args.integration_id || '');
+      if (!isValidUuid(runId) || !isValidUuid(integrationId)) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'Valid run_id and integration_id UUIDs required' },
+        });
+      }
+
       const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId)).limit(1);
       const [integration] = await db
         .select()
@@ -532,6 +667,14 @@ export async function POST(request: Request) {
         });
       }
 
+      if (!integration.enabled) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32005, message: 'Integration is currently disabled' },
+        });
+      }
+
       const testRows = await db.select().from(schema.testResults).where(eq(schema.testResults.runId, runId));
       let scenarioName = 'QA Run';
       if (run.scenarioId) {
@@ -543,45 +686,81 @@ export async function POST(request: Request) {
         if (sc) scenarioName = sc.name;
       }
 
+      const execError = extractExecutionError(run.resultJson);
+      const terminalFailed = run.status === 'failed' || run.failed > 0;
+      const resultsList: RunResult['results'] = testRows.map((r) => ({
+        ruleId: r.ruleId,
+        ruleName: r.ruleName,
+        appName: r.appName,
+        status: r.status,
+        severity: r.severity,
+        startedAt: r.startedAt.toISOString(),
+        completedAt: r.completedAt.toISOString(),
+        duration: r.duration,
+        steps: [],
+        validations: [],
+        error: r.error ?? undefined,
+        retryCount: r.retryCount,
+      }));
+      if (terminalFailed && resultsList.length === 0) {
+        resultsList.push({
+          ruleId: run.scenarioId ?? run.id,
+          ruleName: scenarioName,
+          appName: scenarioName,
+          status: 'failed',
+          severity: 'high',
+          startedAt: run.startedAt.toISOString(),
+          completedAt: (run.completedAt ?? new Date()).toISOString(),
+          duration: run.duration ?? 0,
+          steps: [],
+          validations: [],
+          error: execError ?? 'Execution failed before test results were recorded',
+          retryCount: 0,
+        });
+      }
+
       const runResult: RunResult = {
         runId: run.id,
         startedAt: run.startedAt.toISOString(),
         completedAt: (run.completedAt ?? new Date()).toISOString(),
         duration: run.duration ?? 0,
-        totalTests: run.totalTests,
+        totalTests: Math.max(run.totalTests, resultsList.length),
         passed: run.passed,
-        failed: run.failed,
+        failed: terminalFailed ? Math.max(run.failed, 1) : run.failed,
         skipped: run.skipped,
         environment: run.environment || 'default',
-        results: testRows.map((r) => ({
-          ruleId: r.ruleId,
-          ruleName: r.ruleName,
-          appName: r.appName,
-          status: r.status,
-          severity: r.severity,
-          startedAt: r.startedAt.toISOString(),
-          completedAt: r.completedAt.toISOString(),
-          duration: r.duration,
-          steps: [],
-          validations: [],
-          error: r.error ?? undefined,
-          retryCount: r.retryCount,
-        })),
+        results: resultsList,
       };
 
-      const cfg = JSON.parse(decryptSecret(integration.configEncrypted)) as Record<string, unknown>;
+      let cfg: Record<string, unknown>;
+      try {
+        let raw: string;
+        try {
+          raw = decryptSecret(integration.configEncrypted, undefined, `${integration.id}:${integration.type}`);
+        } catch {
+          raw = decryptSecret(integration.configEncrypted);
+        }
+        cfg = JSON.parse(raw) as Record<string, unknown>;
+      } catch (err) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32000, message: err instanceof Error ? err.message : 'Failed to decrypt integration config' },
+        });
+      }
+
       const outcome = await dispatchStoredIntegration(
         {
           id: integration.id,
           type: integration.type,
           name: integration.name,
-          enabled: true,
+          enabled: integration.enabled,
           notifyOn: integration.notifyOn,
           config: cfg,
         },
         runResult,
         scenarioName,
-        `${appUrl}/runs/${run.id}`,
+        appUrl ? `${appUrl}/runs/${run.id}` : undefined,
         { forceSend: true },
       );
 

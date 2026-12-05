@@ -1,5 +1,15 @@
 import { createTransport, type Transporter } from 'nodemailer';
 import type { RunResult, EmailConfig, QualyxConfig } from '../types/index.js';
+import { assertSafeSmtpHost, isHttpUrl } from '../url-guard.js';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 /**
  * Email notification integration for Qualyx test results.
@@ -65,16 +75,16 @@ export class EmailNotifier {
         <ul>
           ${failedTests.map(t => `
             <li>
-              <strong>${t.ruleName}</strong> (${t.appName})
-              <br><span style="color: #666;">${t.error || 'Unknown error'}</span>
+              <strong>${escapeHtml(t.ruleName)}</strong> (${escapeHtml(t.appName)})
+              <br><span style="color: #666;">${escapeHtml(t.error || 'Unknown error')}</span>
             </li>
           `).join('')}
         </ul>
       `
       : '';
 
-    const reportLink = reportUrl
-      ? `<p><a href="${reportUrl}" style="color: #3498db;">View Full Report</a></p>`
+    const reportLink = reportUrl && isHttpUrl(reportUrl)
+      ? `<p><a href="${escapeHtml(reportUrl)}" style="color: #3498db;">View Full Report</a></p>`
       : '';
 
     return `
@@ -102,7 +112,7 @@ export class EmailNotifier {
         <div class="container">
           <div class="header">
             <h1>Test Run ${statusText}</h1>
-            <p>${organizationName} - ${runResult.environment}</p>
+            <p>${escapeHtml(organizationName)} - ${escapeHtml(runResult.environment)}</p>
           </div>
           <div class="content">
             <div class="stats">
@@ -181,6 +191,8 @@ ${reportUrl ? `\nView Report: ${reportUrl}` : ''}
     if (!this.shouldNotify(runResult)) {
       return;
     }
+
+    await assertSafeSmtpHost(this.config.smtp_host);
 
     const mailOptions = {
       from: this.config.from,

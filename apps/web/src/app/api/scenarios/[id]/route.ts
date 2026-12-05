@@ -1,19 +1,24 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { auth } from '@/lib/auth';
+import { verifyApiOrSession } from '@/lib/api-auth';
+import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
-import { schema } from '@qualyx/core';
+import { HttpUrlSchema, schema } from '@qualyx/core';
 import { eq } from 'drizzle-orm';
 import { parse as parseYaml } from 'yaml';
 
+const ChannelIdsSchema = z.array(z.string().uuid()).max(20);
+
 export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id } = await params;
+  if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
   const [scenario] = await db
     .select()
     .from(schema.scenarios)
@@ -29,13 +34,18 @@ export async function GET(
 
 export async function PATCH(
   request: Request,
-  { params }: { params: Promise<{ id: string }> }
+  { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id } = await params;
-  const body = await request.json();
+  if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+  const bodyRes = await parseJsonBody<Record<string, unknown>>(request);
+  if (!bodyRes.ok) return bodyRes.response;
+  const body = bodyRes.data;
+
   const {
     name,
     description,
@@ -56,7 +66,7 @@ export async function PATCH(
     severity?: 'critical' | 'high' | 'medium' | 'low';
     stepsJson?: string[] | null;
     validationsJson?: string[] | null;
-    notificationChannelIds?: string[];
+    notificationChannelIds?: unknown;
     notifyOn?: 'failure' | 'always' | 'success';
   };
 
@@ -67,8 +77,8 @@ export async function PATCH(
     );
   }
 
-  if (url !== undefined && !z.string().url().safeParse(url).success) {
-    return NextResponse.json({ error: 'Website must be a valid URL' }, { status: 400 });
+  if (url !== undefined && !HttpUrlSchema.safeParse(url).success) {
+    return NextResponse.json({ error: 'Website must be a valid http:// or https:// URL' }, { status: 400 });
   }
 
   if (yamlContent !== undefined) {
@@ -82,8 +92,20 @@ export async function PATCH(
     }
   }
 
+  let validatedChannels: string[] | undefined;
+  if (notificationChannelIds !== undefined) {
+    const parsedCh = ChannelIdsSchema.safeParse(notificationChannelIds);
+    if (!parsedCh.success) {
+      return NextResponse.json(
+        { error: 'notificationChannelIds must be an array of up to 20 valid UUIDs' },
+        { status: 400 },
+      );
+    }
+    validatedChannels = parsedCh.data;
+  }
+
   const updates: Partial<typeof schema.scenarios.$inferInsert> = {
-    updatedBy: session.user?.id,
+    updatedBy: identity.userId ?? null,
     updatedAt: new Date(),
   };
   if (name !== undefined) updates.name = name;
@@ -91,17 +113,24 @@ export async function PATCH(
   if (severity && ['critical', 'high', 'medium', 'low'].includes(severity)) updates.severity = severity;
   if (stepsJson !== undefined) updates.stepsJson = stepsJson;
   if (validationsJson !== undefined) updates.validationsJson = validationsJson;
-  if (Array.isArray(notificationChannelIds)) updates.notificationChannelIds = notificationChannelIds;
+  if (validatedChannels !== undefined) updates.notificationChannelIds = validatedChannels;
   if (notifyOn && ['failure', 'always', 'success'].includes(notifyOn)) updates.notifyOn = notifyOn;
+
   if (prompt !== undefined) {
     updates.prompt = prompt;
     updates.yamlContent = null;
+    // If prompt was edited without explicitly sending stepsJson, clear stale compiled steps so the edited prompt runs
+    if (stepsJson === undefined) {
+      updates.stepsJson = null;
+    }
   }
   if (url !== undefined) updates.url = url;
   if (yamlContent !== undefined) {
     updates.yamlContent = yamlContent;
     updates.prompt = null;
     updates.url = null;
+    updates.stepsJson = null;
+    updates.validationsJson = null;
   }
 
   const [updated] = await db
@@ -118,13 +147,15 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string }> }
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id } = await params;
+  if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
   await db.delete(schema.scenarios).where(eq(schema.scenarios.id, id));
 
   return NextResponse.json({ success: true });

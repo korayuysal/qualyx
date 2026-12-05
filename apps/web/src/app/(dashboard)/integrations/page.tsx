@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { getAppBaseUrl } from '@/lib/http';
 import { schema } from '@qualyx/core';
 import { desc } from 'drizzle-orm';
 import { IntegrationsClient } from './integrations-client';
@@ -11,7 +12,7 @@ export default async function IntegrationsPage() {
     .from(schema.integrations)
     .orderBy(desc(schema.integrations.updatedAt));
 
-  const appUrl = (process.env.APP_URL || process.env.AUTH_URL || 'https://qualyx.korayuysal.com').replace(/\/$/, '');
+  const appUrl = getAppBaseUrl() || 'https://your-qualyx-host';
 
   const initialIntegrations = rows.map((row) => ({
     id: row.id,

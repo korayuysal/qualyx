@@ -91,7 +91,7 @@ describe('TelegramNotifier', () => {
 
     const notifier = new TelegramNotifier(baseConfig);
     await expect(notifier.send(failedRun, 'Checkout Flow')).rejects.toThrow(
-      'Telegram notification failed: 400 Bad Request: chat not found',
+      'Telegram notification failed: HTTP 400',
     );
   });
 });

@@ -24,6 +24,14 @@ export {
   maskUrl,
   buildIntegrationPreview,
 } from './crypto.js';
+export {
+  isHttpUrl,
+  isPrivateOrReservedIp,
+  assertSafeOutboundUrl,
+  assertSafeSmtpHost,
+  validateChannelHostAllowlist,
+  safeOutboundFetch,
+} from './url-guard.js';
 
 // Types
 export * from './types/index.js';

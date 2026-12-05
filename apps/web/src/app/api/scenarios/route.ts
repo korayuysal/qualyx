@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { verifyApiOrSession } from '@/lib/api-auth';
+import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { schema, deriveScenarioName, PromptScenarioBodySchema } from '@qualyx/core';
 import { parse as parseYaml } from 'yaml';
+
+const ChannelIdsSchema = z.array(z.string().uuid()).max(20);
 
 export async function GET(request: Request) {
   const identity = await verifyApiOrSession(request);
@@ -16,7 +20,21 @@ export async function POST(request: Request) {
   const identity = await verifyApiOrSession(request);
   if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const body = await request.json();
+  const bodyRes = await parseJsonBody<Record<string, unknown>>(request);
+  if (!bodyRes.ok) return bodyRes.response;
+  const body = bodyRes.data;
+
+  let channelIds: string[] = [];
+  if (body.notificationChannelIds !== undefined) {
+    const chParsed = ChannelIdsSchema.safeParse(body.notificationChannelIds);
+    if (!chParsed.success) {
+      return NextResponse.json(
+        { error: 'notificationChannelIds must be an array of up to 20 valid UUIDs' },
+        { status: 400 },
+      );
+    }
+    channelIds = chParsed.data;
+  }
 
   if (body.prompt !== undefined && body.yamlContent !== undefined) {
     return NextResponse.json(
@@ -43,13 +61,17 @@ export async function POST(request: Request) {
         description: description || null,
         prompt,
         url,
-        severity: ['critical', 'high', 'medium', 'low'].includes(body.severity) ? body.severity : 'medium',
+        severity:
+          typeof body.severity === 'string' && ['critical', 'high', 'medium', 'low'].includes(body.severity)
+            ? (body.severity as 'critical' | 'high' | 'medium' | 'low')
+            : 'medium',
         stepsJson: Array.isArray(body.stepsJson) ? body.stepsJson.map(String) : null,
         validationsJson: Array.isArray(body.validationsJson) ? body.validationsJson.map(String) : null,
-        notificationChannelIds: Array.isArray(body.notificationChannelIds)
-          ? body.notificationChannelIds.map(String)
-          : [],
-        notifyOn: ['failure', 'always', 'success'].includes(body.notifyOn) ? body.notifyOn : 'failure',
+        notificationChannelIds: channelIds,
+        notifyOn:
+          typeof body.notifyOn === 'string' && ['failure', 'always', 'success'].includes(body.notifyOn)
+            ? (body.notifyOn as 'failure' | 'always' | 'success')
+            : 'failure',
         createdBy: identity.userId ?? null,
         updatedBy: identity.userId ?? null,
       })
@@ -59,11 +81,9 @@ export async function POST(request: Request) {
   }
 
   if (body.yamlContent !== undefined) {
-    const { name, description, yamlContent } = body as {
-      name?: string;
-      description?: string;
-      yamlContent: string;
-    };
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const description = typeof body.description === 'string' ? body.description : undefined;
+    const yamlContent = String(body.yamlContent);
     if (!name) {
       return NextResponse.json({ error: 'Name is required' }, { status: 400 });
     }
@@ -82,10 +102,11 @@ export async function POST(request: Request) {
         name,
         description: description || null,
         yamlContent,
-        notificationChannelIds: Array.isArray(body.notificationChannelIds)
-          ? body.notificationChannelIds.map(String)
-          : [],
-        notifyOn: ['failure', 'always', 'success'].includes(body.notifyOn) ? body.notifyOn : 'failure',
+        notificationChannelIds: channelIds,
+        notifyOn:
+          typeof body.notifyOn === 'string' && ['failure', 'always', 'success'].includes(body.notifyOn)
+            ? (body.notifyOn as 'failure' | 'always' | 'success')
+            : 'failure',
         createdBy: identity.userId ?? null,
         updatedBy: identity.userId ?? null,
       })

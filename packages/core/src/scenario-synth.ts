@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { QualyxConfigSchema, type QualyxConfig } from './types/index.js';
+import { HttpUrlSchema, QualyxConfigSchema, type QualyxConfig } from './types/index.js';
 
 export const PromptScenarioBodySchema = z.object({
   name: z.string().trim().min(1).optional(),
-  url: z.string().url(),
+  url: HttpUrlSchema,
   prompt: z.string().trim().min(1),
   description: z.string().optional(),
 });

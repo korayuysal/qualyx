@@ -1,4 +1,5 @@
 import type { RunResult, SmsConfig, QualyxConfig } from '../types/index.js';
+import { safeOutboundFetch } from '../url-guard.js';
 
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
@@ -31,7 +32,7 @@ export class SmsNotifier {
       ? runResult.results.find((r) => r.status === 'failed')?.error
       : undefined;
     const parts = [
-      `[Qualyx] ${status}: ${organizationName} (${runResult.passed}/${runResult.totalTests} passed, ${formatDuration(runResult.duration)})`,
+      `[Qualyx] ${status}: ${organizationName.slice(0, 60)} (${runResult.passed}/${runResult.totalTests} passed, ${formatDuration(runResult.duration)})`,
     ];
     if (firstErr) {
       parts.push(`Err: ${firstErr.slice(0, 80)}`);
@@ -64,7 +65,7 @@ export class SmsNotifier {
       if (this.config.auth_token) {
         headers.Authorization = `Bearer ${this.config.auth_token}`;
       }
-      const response = await fetch(this.config.webhook_url, {
+      const response = await safeOutboundFetch(this.config.webhook_url, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -77,8 +78,7 @@ export class SmsNotifier {
         }),
       });
       if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`SMS webhook notification failed: ${response.status} ${errorText}`);
+        throw new Error(`SMS webhook notification failed: HTTP ${response.status}`);
       }
       return;
     }
@@ -91,14 +91,15 @@ export class SmsNotifier {
     const endpoint = `${base}/2010-04-01/Accounts/${encodeURIComponent(this.config.account_sid)}/Messages.json`;
     const authHeader = 'Basic ' + Buffer.from(`${this.config.account_sid}:${this.config.auth_token}`).toString('base64');
 
-    const errors: string[] = [];
+    const failedRecipients: string[] = [];
+    let deliveredCount = 0;
     for (const recipient of this.config.to) {
       const form = new URLSearchParams({
         From: this.config.from,
         To: recipient,
         Body: message,
       });
-      const response = await fetch(endpoint, {
+      const response = await safeOutboundFetch(endpoint, {
         method: 'POST',
         headers: {
           Authorization: authHeader,
@@ -107,12 +108,15 @@ export class SmsNotifier {
         body: form.toString(),
       });
       if (!response.ok) {
-        const errorText = await response.text();
-        errors.push(`${recipient}: ${response.status} ${errorText}`);
+        failedRecipients.push(`HTTP ${response.status}`);
+      } else {
+        deliveredCount++;
       }
     }
-    if (errors.length > 0) {
-      throw new Error(`Twilio SMS failed: ${errors.join('; ')}`);
+    if (failedRecipients.length > 0) {
+      throw new Error(
+        `Twilio SMS partial/full failure (${deliveredCount}/${this.config.to.length} delivered): ${failedRecipients.join(', ')}`,
+      );
     }
   }
 }

@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { verifyApiOrSession } from '@/lib/api-auth';
+import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { parseNaturalSchedule, schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
 import { validateCron, computeNextRunAt } from '@/lib/cron';
+
+const ChannelIdsSchema = z.array(z.string().uuid()).max(20);
 
 export async function GET(request: Request) {
   const identity = await verifyApiOrSession(request);
@@ -34,21 +38,35 @@ export async function POST(request: Request) {
   const identity = await verifyApiOrSession(request);
   if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const body = await request.json();
-  const scenarioId: string | undefined = body.scenarioId;
-  let cronExpression: string | undefined = body.cronExpression;
-  let humanSchedule: string | undefined = body.humanSchedule;
-  const scheduleText: string | undefined = body.scheduleText;
-  const enabled: boolean = body.enabled ?? true;
-  const notificationChannelIds: string[] = Array.isArray(body.notificationChannelIds)
-    ? body.notificationChannelIds.map(String)
-    : [];
+  const bodyRes = await parseJsonBody<Record<string, unknown>>(request);
+  if (!bodyRes.ok) return bodyRes.response;
+  const body = bodyRes.data;
+
+  const scenarioId = typeof body.scenarioId === 'string' ? body.scenarioId : '';
+  let cronExpression = typeof body.cronExpression === 'string' ? body.cronExpression.trim() : undefined;
+  let humanSchedule = typeof body.humanSchedule === 'string' ? body.humanSchedule.trim() : undefined;
+  const scheduleText = typeof body.scheduleText === 'string' ? body.scheduleText.trim() : undefined;
+  const enabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+
+  let notificationChannelIds: string[] = [];
+  if (body.notificationChannelIds !== undefined) {
+    const chParsed = ChannelIdsSchema.safeParse(body.notificationChannelIds);
+    if (!chParsed.success) {
+      return NextResponse.json(
+        { error: 'notificationChannelIds must be an array of up to 20 valid UUIDs' },
+        { status: 400 },
+      );
+    }
+    notificationChannelIds = chParsed.data;
+  }
 
   if (!cronExpression && scheduleText) {
     const parsed = parseNaturalSchedule(scheduleText);
     if (!parsed) {
       return NextResponse.json(
-        { error: `Could not understand schedule "${scheduleText}". Try "every 15 minutes", "weekdays at 9am", or a 5-field cron.` },
+        {
+          error: `Could not understand schedule "${scheduleText}". Try "every 15 minutes", "weekdays at 9am", or a 5-field cron.`,
+        },
         { status: 400 },
       );
     }
@@ -56,9 +74,9 @@ export async function POST(request: Request) {
     humanSchedule = humanSchedule || parsed.humanLabel;
   }
 
-  if (!scenarioId || !cronExpression) {
+  if (!isValidUuid(scenarioId) || !cronExpression) {
     return NextResponse.json(
-      { error: 'scenarioId and either cronExpression or scheduleText are required' },
+      { error: 'Valid scenarioId UUID and either cronExpression or scheduleText are required' },
       { status: 400 },
     );
   }

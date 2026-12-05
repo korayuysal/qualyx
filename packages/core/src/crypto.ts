@@ -1,43 +1,73 @@
 import crypto from 'node:crypto';
 
 const ALGORITHM = 'aes-256-gcm';
-const VERSION_PREFIX = 'v1';
+const V1_PREFIX = 'v1';
+const V2_PREFIX = 'v2';
 
-function deriveKey(secret?: string): Buffer {
-  const material =
-    secret ||
-    process.env.QUALYX_ENCRYPTION_KEY ||
-    process.env.AUTH_SECRET ||
-    'qualyx-dev-encryption-key-change-in-prod';
-  return crypto.createHash('sha256').update(material).digest();
+let warnedFallback = false;
+
+function getRawSecretMaterial(explicitSecret?: string): string {
+  if (explicitSecret) return explicitSecret;
+  if (process.env.QUALYX_ENCRYPTION_KEY) return process.env.QUALYX_ENCRYPTION_KEY;
+  if (process.env.AUTH_SECRET) {
+    if (!warnedFallback && process.env.NODE_ENV === 'production') {
+      warnedFallback = true;
+      console.warn(
+        '[qualyx:crypto] QUALYX_ENCRYPTION_KEY is not set; deriving integration key from AUTH_SECRET. Set a dedicated QUALYX_ENCRYPTION_KEY for key isolation.',
+      );
+    }
+    return process.env.AUTH_SECRET;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('QUALYX_ENCRYPTION_KEY (or AUTH_SECRET) must be set in production');
+  }
+  return 'qualyx-dev-encryption-key-change-in-prod';
+}
+
+function deriveV1Key(secret?: string): Buffer {
+  return crypto.createHash('sha256').update(getRawSecretMaterial(secret)).digest();
+}
+
+function deriveV2Key(secret?: string): Buffer {
+  const material = getRawSecretMaterial(secret);
+  return Buffer.from(
+    crypto.hkdfSync('sha256', material, 'qualyx-integration-salt-v2', 'qualyx-integrations-aes256gcm', 32),
+  );
 }
 
 /**
- * Encrypts a plaintext JSON/string payload with AES-256-GCM.
+ * Encrypts a plaintext JSON/string payload with AES-256-GCM + HKDF-derived key (v2)
+ * and optional GCM Additional Authenticated Data (e.g. integration row ID + type).
  */
-export function encryptSecret(plaintext: string, secret?: string): string {
-  const key = deriveKey(secret);
+export function encryptSecret(plaintext: string, secret?: string, aad?: string): string {
+  const key = deriveV2Key(secret);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
+  if (aad) {
+    cipher.setAAD(Buffer.from(aad, 'utf8'));
+  }
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const authTag = cipher.getAuthTag();
-  return `${VERSION_PREFIX}:${iv.toString('base64')}:${authTag.toString('base64')}:${encrypted.toString('base64')}`;
+  return `${V2_PREFIX}:${iv.toString('base64')}:${authTag.toString('base64')}:${encrypted.toString('base64')}`;
 }
 
 /**
- * Decrypts a v1 AES-256-GCM ciphertext back to plaintext.
+ * Decrypts v2 (HKDF + optional AAD) or legacy v1 AES-256-GCM ciphertext back to plaintext.
  */
-export function decryptSecret(ciphertext: string, secret?: string): string {
+export function decryptSecret(ciphertext: string, secret?: string, aad?: string): string {
   const parts = ciphertext.split(':');
-  if (parts.length !== 4 || parts[0] !== VERSION_PREFIX) {
+  if (parts.length !== 4 || (parts[0] !== V1_PREFIX && parts[0] !== V2_PREFIX)) {
     throw new Error('Invalid encrypted secret format');
   }
-  const [, ivB64, tagB64, dataB64] = parts;
-  const key = deriveKey(secret);
+  const [version, ivB64, tagB64, dataB64] = parts;
+  const key = version === V2_PREFIX ? deriveV2Key(secret) : deriveV1Key(secret);
   const iv = Buffer.from(ivB64, 'base64');
   const authTag = Buffer.from(tagB64, 'base64');
   const encrypted = Buffer.from(dataB64, 'base64');
   const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+  if (version === V2_PREFIX && aad) {
+    decipher.setAAD(Buffer.from(aad, 'utf8'));
+  }
   decipher.setAuthTag(authTag);
   const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
   return decrypted.toString('utf8');
@@ -53,15 +83,14 @@ export function maskSecretValue(value: string): string {
 }
 
 /**
- * Mask a URL keeping protocol + host + tail.
+ * Mask a webhook URL keeping ONLY protocol + host (never leaking secret path tokens).
  */
 export function maskUrl(raw: string): string {
   try {
     const u = new URL(raw);
-    const tail = u.pathname.length > 8 ? `…${u.pathname.slice(-6)}` : u.pathname;
-    return `${u.protocol}//${u.host}${tail}`;
+    return `${u.protocol}//${u.host}/••••`;
   } catch {
-    return maskSecretValue(raw);
+    return '••••••';
   }
 }
 

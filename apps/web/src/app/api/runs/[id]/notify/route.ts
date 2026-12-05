@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import {
   schema,
@@ -9,6 +10,14 @@ import {
 } from '@qualyx/core';
 import { asc, eq } from 'drizzle-orm';
 
+function extractExecutionError(resultJson: unknown): string | undefined {
+  if (resultJson && typeof resultJson === 'object' && 'error' in resultJson) {
+    const err = (resultJson as { error?: unknown }).error;
+    if (typeof err === 'string' && err.trim()) return err;
+  }
+  return undefined;
+}
+
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -17,12 +26,21 @@ export async function POST(
   if (!identity.authorized) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (!isAdminIdentity(identity)) {
+    return NextResponse.json({ error: 'Admin role required to dispatch run notifications' }, { status: 403 });
+  }
 
   const { id } = await params;
-  const body = await request.json();
-  const integrationId = String(body?.integrationId || '');
-  if (!integrationId) {
-    return NextResponse.json({ error: 'integrationId is required' }, { status: 400 });
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Run not found' }, { status: 404 });
+  }
+
+  const bodyRes = await parseJsonBody<{ integrationId?: string; force?: boolean }>(request);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const integrationId = String(bodyRes.data.integrationId || '');
+  if (!isValidUuid(integrationId)) {
+    return NextResponse.json({ error: 'Valid integrationId UUID is required' }, { status: 400 });
   }
 
   const [run] = await db
@@ -38,6 +56,13 @@ export async function POST(
     .where(eq(schema.integrations.id, integrationId))
     .limit(1);
   if (!integration) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
+
+  if (!integration.enabled && bodyRes.data.force !== true) {
+    return NextResponse.json(
+      { error: 'Integration is currently disabled. Enable it or pass force: true.' },
+      { status: 409 },
+    );
+  }
 
   let scenarioName = 'QA Run';
   if (run.scenarioId) {
@@ -55,38 +80,65 @@ export async function POST(
     .where(eq(schema.testResults.runId, id))
     .orderBy(asc(schema.testResults.completedAt));
 
+  const execError = extractExecutionError(run.resultJson);
+  const terminalFailed = run.status === 'failed' || run.failed > 0;
+  const resultsList: RunResult['results'] = testRows.map((r) => ({
+    ruleId: r.ruleId,
+    ruleName: r.ruleName,
+    appName: r.appName,
+    status: r.status,
+    severity: r.severity,
+    startedAt: r.startedAt.toISOString(),
+    completedAt: r.completedAt.toISOString(),
+    duration: r.duration,
+    steps: Array.isArray(r.stepsJson) ? (r.stepsJson as RunResult['results'][number]['steps']) : [],
+    validations: Array.isArray(r.validationsJson)
+      ? (r.validationsJson as RunResult['results'][number]['validations'])
+      : [],
+    error: r.error ?? undefined,
+    screenshot: r.screenshot ?? undefined,
+    retryCount: r.retryCount,
+  }));
+
+  if (terminalFailed && resultsList.length === 0) {
+    resultsList.push({
+      ruleId: run.scenarioId ?? run.id,
+      ruleName: scenarioName,
+      appName: scenarioName,
+      status: 'failed',
+      severity: 'high',
+      startedAt: run.startedAt.toISOString(),
+      completedAt: (run.completedAt ?? new Date()).toISOString(),
+      duration: run.duration ?? 0,
+      steps: [],
+      validations: [],
+      error: execError ?? 'Execution failed before test results were recorded',
+      retryCount: 0,
+    });
+  }
+
   const runResult: RunResult = {
     runId: run.id,
     startedAt: run.startedAt.toISOString(),
     completedAt: (run.completedAt ?? new Date()).toISOString(),
     duration: run.duration ?? 0,
-    totalTests: run.totalTests,
+    totalTests: Math.max(run.totalTests, resultsList.length),
     passed: run.passed,
-    failed: run.failed,
+    failed: terminalFailed ? Math.max(run.failed, 1) : run.failed,
     skipped: run.skipped,
     environment: run.environment || 'default',
-    results: testRows.map((r) => ({
-      ruleId: r.ruleId,
-      ruleName: r.ruleName,
-      appName: r.appName,
-      status: r.status,
-      severity: r.severity,
-      startedAt: r.startedAt.toISOString(),
-      completedAt: r.completedAt.toISOString(),
-      duration: r.duration,
-      steps: Array.isArray(r.stepsJson) ? (r.stepsJson as RunResult['results'][number]['steps']) : [],
-      validations: Array.isArray(r.validationsJson)
-        ? (r.validationsJson as RunResult['results'][number]['validations'])
-        : [],
-      error: r.error ?? undefined,
-      screenshot: r.screenshot ?? undefined,
-      retryCount: r.retryCount,
-    })),
+    results: resultsList,
   };
 
   let decryptedConfig: Record<string, unknown>;
   try {
-    decryptedConfig = JSON.parse(decryptSecret(integration.configEncrypted)) as Record<string, unknown>;
+    let raw: string;
+    try {
+      raw = decryptSecret(integration.configEncrypted, undefined, `${integration.id}:${integration.type}`);
+    } catch {
+      raw = decryptSecret(integration.configEncrypted);
+    }
+    decryptedConfig = JSON.parse(raw) as Record<string, unknown>;
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'Failed to decrypt integration' },
@@ -94,22 +146,22 @@ export async function POST(
     );
   }
 
-  const appUrl = (process.env.APP_URL || process.env.AUTH_URL || 'https://qualyx.korayuysal.com').replace(/\/$/, '');
-  const reportUrl = `${appUrl}/runs/${run.id}`;
+  const appUrl = getAppBaseUrl();
+  const reportUrl = appUrl ? `${appUrl}/runs/${run.id}` : undefined;
 
   const outcome = await dispatchStoredIntegration(
     {
       id: integration.id,
       type: integration.type,
       name: integration.name,
-      enabled: true,
+      enabled: integration.enabled,
       notifyOn: integration.notifyOn,
       config: decryptedConfig,
     },
     runResult,
     scenarioName,
     reportUrl,
-    { forceSend: true },
+    { forceSend: true, ignoreEnabled: bodyRes.data.force === true },
   );
 
   const [delivery] = await db
