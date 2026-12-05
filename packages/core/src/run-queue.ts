@@ -1,5 +1,19 @@
 export const JOB_RUN_SCENARIO = 'run-scenario';
 
+/** A run whose job is missing this long after it was created (or requeued) is requeued once, then failed. */
+export const RUN_START_TIMEOUT_MS = 5 * 60_000;
+/** Longest a run may wait to start, and longest it may run once started. */
+export const RUN_MAX_DURATION_MS = 60 * 60_000;
+
+/**
+ * No automatic retries: a retried job would run the same run twice. Jobs expire a minute after the
+ * worker's own deadline, so a job whose worker died is failed by pg-boss and then by the watchdog.
+ */
+export const RUN_QUEUE_OPTIONS = {
+  retryLimit: 0,
+  expireInSeconds: RUN_MAX_DURATION_MS / 1000 + 60,
+};
+
 export interface RunScenarioJobData {
   runId: string;
   scenarioId: string;
@@ -11,7 +25,7 @@ export interface RunScenarioJobData {
 
 /** The part of a PgBoss instance needed to enqueue a run. */
 export interface RunQueueSender {
-  createQueue(name: string): Promise<void>;
+  createQueue(name: string, options?: object): Promise<void>;
   send(name: string, data: object, options: object): Promise<string | null>;
 }
 
@@ -25,7 +39,7 @@ export async function enqueueRunJob(
   job: RunScenarioJobData,
   options: { singletonKey?: string } = {},
 ): Promise<string> {
-  await boss.createQueue(JOB_RUN_SCENARIO);
+  await boss.createQueue(JOB_RUN_SCENARIO, RUN_QUEUE_OPTIONS);
   const id = await boss.send(JOB_RUN_SCENARIO, job, { ...options, id: job.runId });
   if (!id) {
     throw new Error(`Run ${job.runId} was not queued`);

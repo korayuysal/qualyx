@@ -14,10 +14,12 @@ import {
   decryptSecret,
   dispatchAllStoredIntegrations,
   safeOutboundFetch,
+  RUN_MAX_DURATION_MS,
   type StoredIntegrationRecord,
   type RunResult,
 } from '@qualyx/core';
 import type { RunScenarioJob } from './queue.js';
+import { failRunIfRunning, MSG_TOO_LONG, runWithDeadline } from './watchdog.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -135,7 +137,9 @@ export function persistScreenshot(
 
 export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Promise<void> {
   for (const job of jobs) {
-    await processJob(job);
+    await runWithDeadline(processJob(job), RUN_MAX_DURATION_MS, () =>
+      failRunIfRunning(job.data.runId, MSG_TOO_LONG),
+    );
   }
 }
 
@@ -402,8 +406,10 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           .where(eq(schema.runs.id, runId))
           .limit(1);
 
-        if (currentRun?.status === 'cancelled') {
-          throw new Error('Run cancelled by user');
+        if (currentRun?.status !== 'running') {
+          throw new Error(
+            currentRun?.status === 'cancelled' ? 'Run cancelled by user' : 'Run stopped: it is no longer running',
+          );
         }
       },
 
@@ -430,6 +436,11 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       .limit(1);
 
     const isCancelled = currentRun?.status === 'cancelled';
+    if (currentRun && currentRun.status !== 'running' && !isCancelled) {
+      // Already failed by the deadline or the watchdog, which set the reason: keep it.
+      console.log(`[job:${runId}] Stopped (${currentRun.status}): ${message}`);
+      return;
+    }
     if (!isCancelled) {
       await db
         .update(schema.runs)
@@ -439,7 +450,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           duration: 0,
           resultJson: { error: message },
         })
-        .where(eq(schema.runs.id, runId));
+        .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
 
       const nowIso = new Date().toISOString();
       const crashedResult: RunResult = {
@@ -507,7 +518,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
   // Phase 2: Persist final run outcome with retry before post-run notifications
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      await db
+      const updated = await db
         .update(schema.runs)
         .set({
           status: runResult.failed > 0 ? 'failed' : 'completed',
@@ -519,7 +530,12 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           skipped: runResult.skipped,
           resultJson: runResult,
         })
-        .where(eq(schema.runs.id, runId));
+        .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')))
+        .returning({ id: schema.runs.id });
+      if (updated.length === 0) {
+        console.log(`[job:${runId}] Finished after the run was stopped; result not saved.`);
+        return;
+      }
       break;
     } catch (persistErr) {
       console.warn(`[job:${runId}] Failed to persist final status (attempt ${attempt}/3):`, persistErr);

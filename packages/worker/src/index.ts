@@ -1,6 +1,7 @@
 import { createBoss, JOB_RUN_SCENARIO, JOB_SCHEDULE_TICK } from './queue.js';
 import { handleRunScenario } from './handler.js';
 import { ensureScheduleTick, handleScheduleTick } from './schedules.js';
+import { checkStuckRuns, ensureRunQueue } from './watchdog.js';
 
 async function main() {
   const boss = createBoss();
@@ -12,12 +13,16 @@ async function main() {
   await boss.start();
   console.log('Qualyx worker started, listening for jobs...');
 
+  await ensureRunQueue(boss);
   await boss.work(JOB_RUN_SCENARIO, { batchSize: 1 }, handleRunScenario);
 
   await boss.work<object>(
     JOB_SCHEDULE_TICK,
     { batchSize: 1 },
-    (jobs) => handleScheduleTick(boss, jobs),
+    async (jobs) => {
+      await handleScheduleTick(boss, jobs);
+      await checkStuckRuns(boss);
+    },
   );
   await ensureScheduleTick(boss);
   console.log(`Schedule tick registered (${JOB_SCHEDULE_TICK}).`);
