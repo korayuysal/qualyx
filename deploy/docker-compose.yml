@@ -6,7 +6,7 @@ name: qualyx
 
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: qualyx
@@ -51,7 +51,7 @@ services:
     shm_size: 1g  # Chromium needs more than Docker's 64 MB default
 
   backup:  # nightly pg_dump, 14 days kept
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     restart: unless-stopped
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD}
