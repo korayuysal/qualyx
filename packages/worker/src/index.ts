@@ -20,8 +20,14 @@ async function main() {
     JOB_SCHEDULE_TICK,
     { batchSize: 1 },
     async (jobs) => {
-      await handleScheduleTick(boss, jobs);
-      await checkStuckRuns(boss, reportStoppedRun);
+      // A schedule error must not stop the watchdog, or the other way round.
+      const [ticked, checked] = await Promise.allSettled([
+        handleScheduleTick(boss, jobs),
+        checkStuckRuns(boss, reportStoppedRun),
+      ]);
+      for (const r of [ticked, checked]) {
+        if (r.status === 'rejected') console.error('[tick] error:', r.reason);
+      }
     },
   );
   await ensureScheduleTick(boss);

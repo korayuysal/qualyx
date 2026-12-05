@@ -484,7 +484,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
   await db
     .update(schema.runs)
     .set({ totalTests })
-    .where(eq(schema.runs.id, runId));
+    .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
 
   let passedCount = 0;
   let failedCount = 0;
@@ -570,7 +570,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
       return;
     }
     if (!isCancelled) {
-      await db
+      const updated = await db
         .update(schema.runs)
         .set({
           status: 'failed',
@@ -578,7 +578,13 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
           duration: 0,
           resultJson: { error: message },
         })
-        .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
+        .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')))
+        .returning({ id: schema.runs.id });
+      if (updated.length === 0) {
+        // The deadline or the watchdog stopped it meanwhile and already reported it.
+        console.log(`[job:${runId}] Stopped elsewhere: ${message}`);
+        return;
+      }
 
       const crashedResult = buildFailedRunResult({
         runId,
