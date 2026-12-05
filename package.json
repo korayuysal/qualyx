@@ -22,7 +22,7 @@
     "lint": "eslint packages/*/src/ apps/*/src/"
   },
   "devDependencies": {
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.15",
     "typescript": "^5.7.3",
     "vitest": "^2.1.8"
   },
