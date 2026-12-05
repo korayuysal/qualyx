@@ -1,20 +1,20 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { verifyApiOrSession } from '@/lib/api-auth';
 import { db } from '@/lib/db';
 import { schema, deriveScenarioName, PromptScenarioBodySchema } from '@qualyx/core';
 import { parse as parseYaml } from 'yaml';
 
-export async function GET() {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+export async function GET(request: Request) {
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const scenarios = await db.select().from(schema.scenarios);
   return NextResponse.json(scenarios);
 }
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const body = await request.json();
 
@@ -43,8 +43,15 @@ export async function POST(request: Request) {
         description: description || null,
         prompt,
         url,
-        createdBy: session.user?.id,
-        updatedBy: session.user?.id,
+        severity: ['critical', 'high', 'medium', 'low'].includes(body.severity) ? body.severity : 'medium',
+        stepsJson: Array.isArray(body.stepsJson) ? body.stepsJson.map(String) : null,
+        validationsJson: Array.isArray(body.validationsJson) ? body.validationsJson.map(String) : null,
+        notificationChannelIds: Array.isArray(body.notificationChannelIds)
+          ? body.notificationChannelIds.map(String)
+          : [],
+        notifyOn: ['failure', 'always', 'success'].includes(body.notifyOn) ? body.notifyOn : 'failure',
+        createdBy: identity.userId ?? null,
+        updatedBy: identity.userId ?? null,
       })
       .returning();
 
@@ -75,8 +82,12 @@ export async function POST(request: Request) {
         name,
         description: description || null,
         yamlContent,
-        createdBy: session.user?.id,
-        updatedBy: session.user?.id,
+        notificationChannelIds: Array.isArray(body.notificationChannelIds)
+          ? body.notificationChannelIds.map(String)
+          : [],
+        notifyOn: ['failure', 'always', 'success'].includes(body.notifyOn) ? body.notifyOn : 'failure',
+        createdBy: identity.userId ?? null,
+        updatedBy: identity.userId ?? null,
       })
       .returning();
 

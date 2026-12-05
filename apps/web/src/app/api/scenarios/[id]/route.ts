@@ -36,12 +36,28 @@ export async function PATCH(
 
   const { id } = await params;
   const body = await request.json();
-  const { name, description, prompt, url, yamlContent } = body as {
+  const {
+    name,
+    description,
+    prompt,
+    url,
+    yamlContent,
+    severity,
+    stepsJson,
+    validationsJson,
+    notificationChannelIds,
+    notifyOn,
+  } = body as {
     name?: string;
     description?: string;
     prompt?: string;
     url?: string;
     yamlContent?: string;
+    severity?: 'critical' | 'high' | 'medium' | 'low';
+    stepsJson?: string[] | null;
+    validationsJson?: string[] | null;
+    notificationChannelIds?: string[];
+    notifyOn?: 'failure' | 'always' | 'success';
   };
 
   if (prompt !== undefined && yamlContent !== undefined) {
@@ -72,6 +88,11 @@ export async function PATCH(
   };
   if (name !== undefined) updates.name = name;
   if (description !== undefined) updates.description = description || null;
+  if (severity && ['critical', 'high', 'medium', 'low'].includes(severity)) updates.severity = severity;
+  if (stepsJson !== undefined) updates.stepsJson = stepsJson;
+  if (validationsJson !== undefined) updates.validationsJson = validationsJson;
+  if (Array.isArray(notificationChannelIds)) updates.notificationChannelIds = notificationChannelIds;
+  if (notifyOn && ['failure', 'always', 'success'].includes(notifyOn)) updates.notifyOn = notifyOn;
   if (prompt !== undefined) {
     updates.prompt = prompt;
     updates.yamlContent = null;

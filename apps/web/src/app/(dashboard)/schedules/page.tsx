@@ -13,6 +13,7 @@ export default async function SchedulesPage() {
       scenarioId: schema.schedules.scenarioId,
       scenarioName: schema.scenarios.name,
       cronExpression: schema.schedules.cronExpression,
+      humanSchedule: schema.schedules.humanSchedule,
       enabled: schema.schedules.enabled,
       lastRunAt: schema.schedules.lastRunAt,
       nextRunAt: schema.schedules.nextRunAt,
@@ -69,8 +70,9 @@ export default async function SchedulesPage() {
                       {s.scenarioName}
                     </Link>
                   </td>
-                  <td className="px-4 py-3 font-mono text-xs text-gray-300">
-                    {s.cronExpression}
+                  <td className="px-4 py-3 text-xs text-gray-300">
+                    <div>{s.humanSchedule || s.cronExpression}</div>
+                    <div className="font-mono text-[11px] text-gray-500">{s.cronExpression}</div>
                   </td>
                   <td className="px-4 py-3 text-gray-400">
                     {s.nextRunAt ? s.nextRunAt.toLocaleString() : '—'}

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
 import { verifyApiOrSession } from '@/lib/api-auth';
-import { deriveScenarioName, schema } from '@qualyx/core';
+import { compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
 import { desc } from 'drizzle-orm';
 
 const CreateQaRunSchema = z.object({
@@ -15,6 +15,7 @@ const CreateQaRunSchema = z.object({
   callback_secret: z.string().max(256).optional(),
   external_ref: z.string().max(200).optional(),
   environment: z.string().max(64).optional(),
+  notification_channel_ids: z.array(z.string().uuid()).optional(),
 });
 
 export async function GET(request: Request) {
@@ -62,23 +63,37 @@ export async function POST(request: Request) {
     );
   }
 
+  const compiled = compileQaBriefToFlow({
+    brief: parsed.task_description,
+    url: parsed.url,
+    name: parsed.name,
+  });
   const scenarioName = parsed.name || deriveScenarioName(parsed.task_description, parsed.url);
-  const criteriaBlock =
+  const validations =
     parsed.acceptance_criteria && parsed.acceptance_criteria.length > 0
-      ? `\n\nAcceptance Criteria to verify:\n${parsed.acceptance_criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
+      ? parsed.acceptance_criteria
+      : compiled.validations;
+  const criteriaBlock =
+    validations.length > 0
+      ? `\n\nAcceptance Criteria to verify:\n${validations.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
       : '';
   const fullPrompt =
     `${parsed.task_description}${criteriaBlock}\n\n` +
     `After verifying the application UI at ${parsed.url}, check for console errors, broken layouts, ` +
-    `and save a full-page screenshot PNG to the run screenshot directory.`;
+    `and capture a full-page screenshot PNG.`;
 
   const [scenario] = await db
     .insert(schema.scenarios)
     .values({
       name: scenarioName,
-      description: parsed.external_ref ? `Agentic QA run (${parsed.external_ref})` : 'Agentic QA API run',
+      description: parsed.external_ref ? `Agentic QA run (${parsed.external_ref})` : compiled.summary,
       url: parsed.url,
       prompt: fullPrompt,
+      severity: compiled.severity,
+      stepsJson: compiled.steps,
+      validationsJson: validations,
+      notificationChannelIds: parsed.notification_channel_ids ?? [],
+      notifyOn: compiled.notifyOn,
       createdBy: identity.userId ?? null,
       updatedBy: identity.userId ?? null,
     })
@@ -111,6 +126,7 @@ export async function POST(request: Request) {
       callbackUrl: parsed.callback_url,
       callbackSecret: parsed.callback_secret,
       externalRef: parsed.external_ref,
+      notificationChannelIds: parsed.notification_channel_ids,
     },
     { id: run.id },
   );

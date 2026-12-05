@@ -9,6 +9,7 @@ const nav = [
   { name: 'Scenarios', href: '/scenarios', icon: '◧' },
   { name: 'Runs', href: '/runs', icon: '▶' },
   { name: 'Schedules', href: '/schedules', icon: '◷' },
+  { name: 'Integrations', href: '/integrations', icon: '⚡' },
   { name: 'Monitoring', href: '/monitoring', icon: '◈' },
 ];
 

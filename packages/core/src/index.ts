@@ -8,6 +8,22 @@ export * from './retry-handler.js';
 export * from './feature-verify-prompt.js';
 export { configFromPrompt, deriveScenarioName, PromptScenarioBodySchema } from './scenario-synth.js';
 export type { PromptScenarioInput, PromptScenarioBody } from './scenario-synth.js';
+export {
+  compileQaBriefToFlow,
+  configFromFlow,
+  parseNaturalSchedule,
+  extractUrlFromBrief,
+  detectNotificationChannels,
+  detectNotifyPolicy,
+} from './flow-compiler.js';
+export type { CompiledQaFlow, ParsedNaturalSchedule } from './flow-compiler.js';
+export {
+  encryptSecret,
+  decryptSecret,
+  maskSecretValue,
+  maskUrl,
+  buildIntegrationPreview,
+} from './crypto.js';
 
 // Types
 export * from './types/index.js';
@@ -17,6 +33,20 @@ export * from './types/feature-verify.js';
 export { SlackNotifier, sendSlackNotification } from './integrations/slack.js';
 export { EmailNotifier, sendEmailNotification } from './integrations/email.js';
 export { TeamsNotifier, sendTeamsNotification } from './integrations/teams.js';
+export { TelegramNotifier, sendTelegramNotification } from './integrations/telegram.js';
+export { SmsNotifier, sendSmsNotification } from './integrations/sms.js';
+export {
+  dispatchStoredIntegration,
+  dispatchAllStoredIntegrations,
+  sendTestIntegrationNotification,
+  shouldTriggerPolicy,
+} from './integrations/dispatcher.js';
+export type {
+  StoredIntegrationType,
+  NotifyPolicy,
+  StoredIntegrationRecord,
+  DispatchDeliveryOutcome,
+} from './integrations/dispatcher.js';
 export { JiraIntegration, processJiraIssues } from './integrations/jira.js';
 export { sendAllNotifications, NOTIFICATION_CHANNELS } from './integrations/index.js';
 export type {

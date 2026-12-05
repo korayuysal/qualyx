@@ -11,6 +11,7 @@ export const RunScenarioJobSchema = z.object({
   callbackUrl: z.string().url().optional(),
   callbackSecret: z.string().optional(),
   externalRef: z.string().optional(),
+  notificationChannelIds: z.array(z.string().uuid()).optional(),
 });
 
 export type RunScenarioJob = z.infer<typeof RunScenarioJobSchema>;

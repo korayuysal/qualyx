@@ -30,6 +30,7 @@ export async function handleScheduleTick(
       id: schema.schedules.id,
       scenarioId: schema.schedules.scenarioId,
       cronExpression: schema.schedules.cronExpression,
+      notificationChannelIds: schema.schedules.notificationChannelIds,
     })
     .from(schema.schedules)
     .where(
@@ -57,7 +58,14 @@ export async function handleScheduleTick(
 
       await boss.send(
         JOB_RUN_SCENARIO,
-        { runId: run.id, scenarioId: schedule.scenarioId },
+        {
+          runId: run.id,
+          scenarioId: schedule.scenarioId,
+          notificationChannelIds:
+            Array.isArray(schedule.notificationChannelIds) && schedule.notificationChannelIds.length > 0
+              ? schedule.notificationChannelIds
+              : undefined,
+        },
         { id: run.id },
       );
 

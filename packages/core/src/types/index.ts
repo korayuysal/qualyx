@@ -92,6 +92,37 @@ export const TeamsConfigSchema = z.object({
   mention_on_failure: z.array(z.string()).optional(), // User emails to mention
 });
 
+export const TelegramConfigSchema = z.object({
+  bot_token: z.string().min(1),
+  chat_id: z.string().min(1),
+  message_thread_id: z.union([z.number().int(), z.string()]).optional(),
+  api_base_url: z.string().url().optional(), // Override for local/mock testing
+  on_failure: z.boolean().default(true),
+  on_success: z.boolean().default(false),
+});
+
+export const SmsConfigSchema = z.object({
+  provider: z.enum(['twilio', 'webhook']).default('twilio'),
+  // Twilio fields
+  account_sid: z.string().optional(),
+  auth_token: z.string().optional(),
+  from: z.string().optional(),
+  // Generic SMS gateway webhook fields
+  webhook_url: z.string().url().optional(),
+  api_base_url: z.string().url().optional(), // Override Twilio API host for local/mock testing
+  // Recipients (E.164 phone numbers, e.g. +15551234567)
+  to: z.array(z.string().min(3)).min(1),
+  on_failure: z.boolean().default(true),
+  on_success: z.boolean().default(false),
+});
+
+export const GenericWebhookConfigSchema = z.object({
+  url: z.string().url(),
+  secret: z.string().optional(),
+  on_failure: z.boolean().default(true),
+  on_success: z.boolean().default(true),
+});
+
 export const JiraConfigSchema = z.object({
   base_url: z.string().url(),
   email: z.string().email(),
@@ -122,6 +153,8 @@ export const NotificationsSchema = z.object({
   slack: SlackConfigSchema.optional(),
   email: EmailConfigSchema.optional(),
   teams: TeamsConfigSchema.optional(),
+  telegram: TelegramConfigSchema.optional(),
+  sms: SmsConfigSchema.optional(),
   mailosaur: MailosaurNotificationConfigSchema.optional(),
 });
 
@@ -151,6 +184,9 @@ export type Organization = z.infer<typeof OrganizationSchema>;
 export type SlackConfig = z.infer<typeof SlackConfigSchema>;
 export type EmailConfig = z.infer<typeof EmailConfigSchema>;
 export type TeamsConfig = z.infer<typeof TeamsConfigSchema>;
+export type TelegramConfig = z.infer<typeof TelegramConfigSchema>;
+export type SmsConfig = z.infer<typeof SmsConfigSchema>;
+export type GenericWebhookConfig = z.infer<typeof GenericWebhookConfigSchema>;
 export type JiraConfig = z.infer<typeof JiraConfigSchema>;
 export type MailosaurNotificationConfig = z.infer<typeof MailosaurNotificationConfigSchema>;
 export type MailosaurIntegrationConfig = z.infer<typeof MailosaurIntegrationConfigSchema>;
