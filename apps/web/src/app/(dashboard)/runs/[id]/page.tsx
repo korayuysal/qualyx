@@ -1,8 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { eq, asc } from 'drizzle-orm';
+import { eq, asc, desc } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
+import { getScreenshotsRoot } from '@/lib/api-auth';
 import { RunDetail } from './run-detail';
+
+export const dynamic = 'force-dynamic';
 
 export default async function RunDetailPage({
   params,
@@ -19,15 +24,18 @@ export default async function RunDetailPage({
 
   if (!run) notFound();
 
-  // Get scenario name
   let scenarioName = 'Unknown Scenario';
+  let scenarioUrl: string | null = null;
   if (run.scenarioId) {
     const [scenario] = await db
-      .select({ name: schema.scenarios.name })
+      .select({ name: schema.scenarios.name, url: schema.scenarios.url })
       .from(schema.scenarios)
       .where(eq(schema.scenarios.id, run.scenarioId))
       .limit(1);
-    if (scenario) scenarioName = scenario.name;
+    if (scenario) {
+      scenarioName = scenario.name;
+      scenarioUrl = scenario.url;
+    }
   }
 
   const testResults = await db
@@ -36,11 +44,39 @@ export default async function RunDetailPage({
     .where(eq(schema.testResults.runId, id))
     .orderBy(asc(schema.testResults.completedAt));
 
+  const deliveries = await db
+    .select()
+    .from(schema.notificationDeliveries)
+    .where(eq(schema.notificationDeliveries.runId, id))
+    .orderBy(desc(schema.notificationDeliveries.deliveredAt));
+
+  const integrations = await db
+    .select({
+      id: schema.integrations.id,
+      type: schema.integrations.type,
+      name: schema.integrations.name,
+      enabled: schema.integrations.enabled,
+    })
+    .from(schema.integrations)
+    .where(eq(schema.integrations.enabled, true));
+
+  const shotDir = path.join(getScreenshotsRoot(), id);
+  const screenshots = fs.existsSync(shotDir)
+    ? fs
+        .readdirSync(shotDir)
+        .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
+        .map((f) => ({
+          filename: f,
+          url: `/api/v1/qa/runs/${id}/screenshots/${encodeURIComponent(f)}`,
+        }))
+    : [];
+
   return (
     <div className="space-y-6">
       <RunDetail
         run={{
           id: run.id,
+          scenarioId: run.scenarioId,
           status: run.status,
           totalTests: run.totalTests,
           passed: run.passed,
@@ -52,6 +88,7 @@ export default async function RunDetailPage({
           completedAt: run.completedAt?.toISOString() ?? null,
         }}
         scenarioName={scenarioName}
+        scenarioUrl={scenarioUrl}
         initialTestResults={testResults.map((tr) => ({
           id: tr.id,
           ruleId: tr.ruleId,
@@ -61,11 +98,22 @@ export default async function RunDetailPage({
           severity: tr.severity,
           duration: tr.duration,
           error: tr.error,
+          screenshot: tr.screenshot,
           retryCount: tr.retryCount,
           stepsJson: tr.stepsJson,
           validationsJson: tr.validationsJson,
           completedAt: tr.completedAt.toISOString(),
         }))}
+        screenshots={screenshots}
+        initialDeliveries={deliveries.map((d) => ({
+          id: d.id,
+          channelType: d.channelType,
+          channelName: d.channelName,
+          status: d.status,
+          error: d.error,
+          deliveredAt: d.deliveredAt.toISOString(),
+        }))}
+        integrations={integrations}
       />
     </div>
   );

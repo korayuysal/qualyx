@@ -2,12 +2,28 @@ import type { QualyxConfig, RunResult } from '../types/index.js';
 import { sendSlackNotification } from './slack.js';
 import { sendEmailNotification } from './email.js';
 import { sendTeamsNotification } from './teams.js';
+import { sendTelegramNotification } from './telegram.js';
+import { sendSmsNotification } from './sms.js';
 import { sendMailosaurNotification } from './mailosaur.js';
 import { processJiraIssues, type JiraIssueResult } from './jira.js';
 
 export { SlackNotifier, sendSlackNotification } from './slack.js';
 export { EmailNotifier, sendEmailNotification } from './email.js';
 export { TeamsNotifier, sendTeamsNotification } from './teams.js';
+export { TelegramNotifier, sendTelegramNotification } from './telegram.js';
+export { SmsNotifier, sendSmsNotification } from './sms.js';
+export {
+  dispatchStoredIntegration,
+  dispatchAllStoredIntegrations,
+  sendTestIntegrationNotification,
+  shouldTriggerPolicy,
+} from './dispatcher.js';
+export type {
+  StoredIntegrationType,
+  NotifyPolicy,
+  StoredIntegrationRecord,
+  DispatchDeliveryOutcome,
+} from './dispatcher.js';
 export {
   MailosaurNotifier,
   sendMailosaurNotification,
@@ -16,10 +32,18 @@ export {
 export { JiraIntegration, processJiraIssues } from './jira.js';
 export type { JiraIssueResult } from './jira.js';
 
-export const NOTIFICATION_CHANNELS = ['slack', 'email', 'teams', 'mailosaur', 'jira'] as const;
+export const NOTIFICATION_CHANNELS = [
+  'slack',
+  'email',
+  'teams',
+  'telegram',
+  'sms',
+  'mailosaur',
+  'jira',
+] as const;
 export type NotificationChannel = typeof NOTIFICATION_CHANNELS[number];
 
-type WebhookChannel = 'slack' | 'email' | 'teams' | 'mailosaur';
+type WebhookChannel = 'slack' | 'email' | 'teams' | 'telegram' | 'sms' | 'mailosaur';
 
 export type NotificationChannelResult =
   | { channel: WebhookChannel; ok: true }
@@ -51,6 +75,16 @@ export async function sendAllNotifications(
       channel: 'teams',
       enabled: !!config.notifications?.teams,
       send: () => sendTeamsNotification(runResult, config, reportUrl),
+    },
+    {
+      channel: 'telegram',
+      enabled: !!config.notifications?.telegram,
+      send: () => sendTelegramNotification(runResult, config, reportUrl),
+    },
+    {
+      channel: 'sms',
+      enabled: !!config.notifications?.sms,
+      send: () => sendSmsNotification(runResult, config, reportUrl),
     },
     {
       channel: 'mailosaur',

@@ -46,6 +46,11 @@ export const scenarios = pgTable('scenarios', {
   prompt: text('prompt'),
   url: text('url'),
   yamlContent: text('yaml_content'),
+  severity: text('severity', { enum: ['critical', 'high', 'medium', 'low'] }).notNull().default('medium'),
+  stepsJson: jsonb('steps_json').$type<string[] | null>(),
+  validationsJson: jsonb('validations_json').$type<string[] | null>(),
+  notificationChannelIds: jsonb('notification_channel_ids').$type<string[]>().notNull().default([]),
+  notifyOn: text('notify_on', { enum: ['failure', 'always', 'success'] }).notNull().default('failure'),
   createdBy: uuid('created_by').references(() => users.id),
   updatedBy: uuid('updated_by').references(() => users.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -66,6 +71,8 @@ export const schedules = pgTable('schedules', {
   id: uuid('id').primaryKey().defaultRandom(),
   scenarioId: uuid('scenario_id').notNull().references(() => scenarios.id, { onDelete: 'cascade' }),
   cronExpression: text('cron_expression').notNull(),
+  humanSchedule: text('human_schedule'),
+  notificationChannelIds: jsonb('notification_channel_ids').$type<string[]>().notNull().default([]),
   enabled: boolean('enabled').notNull().default(true),
   lastRunAt: timestamp('last_run_at', { withTimezone: true }),
   nextRunAt: timestamp('next_run_at', { withTimezone: true }),
@@ -128,4 +135,48 @@ export const testResults = pgTable('test_results', {
   index('idx_test_results_run_id').on(table.runId),
   index('idx_test_results_status').on(table.status),
   index('idx_test_results_rule_id').on(table.ruleId),
+]);
+
+// ============================================================
+// Integrations (Slack, Teams, Telegram, Email, SMS, Webhook)
+// ============================================================
+
+export const integrations = pgTable('integrations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  type: text('type', { enum: ['slack', 'teams', 'telegram', 'email', 'sms', 'webhook'] }).notNull(),
+  name: text('name').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  isDefault: boolean('is_default').notNull().default(false),
+  notifyOn: text('notify_on', { enum: ['failure', 'always', 'success'] }).notNull().default('failure'),
+  configEncrypted: text('config_encrypted').notNull(),
+  configPreview: jsonb('config_preview').$type<Record<string, unknown>>().notNull().default({}),
+  lastTestedAt: timestamp('last_tested_at', { withTimezone: true }),
+  lastTestStatus: text('last_test_status', { enum: ['ok', 'error'] }),
+  lastTestError: text('last_test_error'),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('idx_integrations_type').on(table.type),
+  index('idx_integrations_enabled').on(table.enabled),
+]);
+
+// ============================================================
+// Notification Delivery Log
+// ============================================================
+
+export const notificationDeliveries = pgTable('notification_deliveries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  runId: uuid('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
+  integrationId: uuid('integration_id').references(() => integrations.id, { onDelete: 'set null' }),
+  channelType: text('channel_type', {
+    enum: ['slack', 'teams', 'telegram', 'email', 'sms', 'webhook', 'mailosaur', 'jira'],
+  }).notNull(),
+  channelName: text('channel_name').notNull(),
+  status: text('status', { enum: ['sent', 'failed', 'skipped'] }).notNull(),
+  error: text('error'),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('idx_notification_deliveries_run_id').on(table.runId),
+  index('idx_notification_deliveries_status').on(table.status),
 ]);

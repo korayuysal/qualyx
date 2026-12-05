@@ -1,12 +1,240 @@
-export default function MonitoringPage() {
+import { db } from '@/lib/db';
+import { schema } from '@qualyx/core';
+import { desc, eq, gte, sql } from 'drizzle-orm';
+import Link from 'next/link';
+
+export const dynamic = 'force-dynamic';
+
+export default async function MonitoringPage() {
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+  const recentRuns = await db
+    .select({
+      id: schema.runs.id,
+      scenarioId: schema.runs.scenarioId,
+      scenarioName: schema.scenarios.name,
+      status: schema.runs.status,
+      passed: schema.runs.passed,
+      failed: schema.runs.failed,
+      duration: schema.runs.duration,
+      startedAt: schema.runs.startedAt,
+    })
+    .from(schema.runs)
+    .leftJoin(schema.scenarios, eq(schema.runs.scenarioId, schema.scenarios.id))
+    .where(gte(schema.runs.startedAt, sevenDaysAgo))
+    .orderBy(desc(schema.runs.startedAt))
+    .limit(200);
+
+  const [runningNow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(schema.runs)
+    .where(eq(schema.runs.status, 'running'));
+
+  const [enabledSchedules] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(schema.schedules)
+    .where(eq(schema.schedules.enabled, true));
+
+  const recentDeliveries = await db
+    .select()
+    .from(schema.notificationDeliveries)
+    .orderBy(desc(schema.notificationDeliveries.deliveredAt))
+    .limit(20);
+
+  const total7d = recentRuns.length;
+  const passed7d = recentRuns.filter((r) => r.status === 'completed' && r.failed === 0).length;
+  const passRate7d = total7d > 0 ? Math.round((passed7d / total7d) * 100) : 0;
+  const durations = recentRuns.map((r) => r.duration).filter((d): d is number => typeof d === 'number' && d > 0);
+  const avgDurationSec = durations.length > 0
+    ? (durations.reduce((a, b) => a + b, 0) / durations.length / 1000).toFixed(1)
+    : '-';
+
+  const sentDeliveries = recentDeliveries.filter((d) => d.status === 'sent').length;
+  const attemptedDeliveries = recentDeliveries.filter((d) => d.status !== 'skipped').length;
+  const deliveryRate = attemptedDeliveries > 0 ? Math.round((sentDeliveries / attemptedDeliveries) * 100) : 100;
+
+  // Per-scenario reliability summary
+  const byScenario = new Map<
+    string,
+    { id: string; name: string; total: number; passed: number; failed: number; lastStatus: string; avgMs: number }
+  >();
+  for (const r of recentRuns) {
+    if (!r.scenarioId) continue;
+    const key = r.scenarioId;
+    const curr = byScenario.get(key) ?? {
+      id: r.scenarioId,
+      name: r.scenarioName || 'Unnamed Flow',
+      total: 0,
+      passed: 0,
+      failed: 0,
+      lastStatus: r.status,
+      avgMs: 0,
+    };
+    curr.total += 1;
+    if (r.status === 'completed' && r.failed === 0) curr.passed += 1;
+    else if (r.status === 'failed' || r.failed > 0) curr.failed += 1;
+    if (r.duration) {
+      curr.avgMs = Math.round((curr.avgMs * (curr.total - 1) + r.duration) / curr.total);
+    }
+    byScenario.set(key, curr);
+  }
+  const reliabilityList = Array.from(byScenario.values()).sort((a, b) => b.total - a.total);
+
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Monitoring</h1>
-      <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-8 text-center">
-        <p className="text-gray-400">Health monitoring coming in Phase 4</p>
-        <p className="mt-1 text-sm text-gray-500">
-          Success rates, queue depth, worker health
-        </p>
+    <div className="space-y-8">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Monitoring &amp; Reliability</h1>
+          <p className="mt-1 text-sm text-gray-400">
+            Live platform health, 7-day scenario reliability, and multi-channel notification delivery analytics
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-2 rounded-full border border-emerald-800 bg-emerald-950/40 px-3 py-1 text-xs font-medium text-emerald-300">
+          <span className="h-2 w-2 rounded-full bg-emerald-400" />
+          PostgreSQL &amp; Scheduler Online
+        </span>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
+          <div className="text-xs text-gray-400">7-Day Pass Rate</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-400">{passRate7d}%</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">{passed7d}/{total7d} runs passed</div>
+        </div>
+        <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
+          <div className="text-xs text-gray-400">Running Right Now</div>
+          <div className="mt-1 text-2xl font-bold text-yellow-300">{Number(runningNow?.count ?? 0)}</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">Active worker executions</div>
+        </div>
+        <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
+          <div className="text-xs text-gray-400">Avg Run Duration</div>
+          <div className="mt-1 text-2xl font-bold text-gray-100">{avgDurationSec === '-' ? '-' : `${avgDurationSec}s`}</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">Last 7 days</div>
+        </div>
+        <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
+          <div className="text-xs text-gray-400">Active Schedules</div>
+          <div className="mt-1 text-2xl font-bold text-blue-400">{Number(enabledSchedules?.count ?? 0)}</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">Automated cron jobs</div>
+        </div>
+        <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
+          <div className="text-xs text-gray-400">Alert Delivery Rate</div>
+          <div className="mt-1 text-2xl font-bold text-emerald-400">{deliveryRate}%</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">{sentDeliveries}/{attemptedDeliveries} sent</div>
+        </div>
+      </div>
+
+      {/* Per-Scenario Reliability */}
+      <div className="space-y-3">
+        <h2 className="text-lg font-semibold">Scenario Reliability (Last 7 Days)</h2>
+        {reliabilityList.length === 0 ? (
+          <div className="rounded-lg border border-gray-800 bg-gray-900/40 p-6 text-center text-sm text-gray-400">
+            No runs recorded in the last 7 days yet.
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-gray-800">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-900/60 text-xs uppercase text-gray-400">
+                <tr>
+                  <th className="px-4 py-3 text-left">Scenario</th>
+                  <th className="px-4 py-3 text-left">Runs</th>
+                  <th className="px-4 py-3 text-left">Reliability</th>
+                  <th className="px-4 py-3 text-left">Avg Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800">
+                {reliabilityList.map((sc) => {
+                  const pct = sc.total > 0 ? Math.round((sc.passed / sc.total) * 100) : 0;
+                  return (
+                    <tr key={sc.id} className="hover:bg-gray-900/30">
+                      <td className="px-4 py-3 font-medium">
+                        <Link href={`/scenarios/${sc.id}`} className="text-gray-100 hover:text-blue-400">
+                          {sc.name}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3 text-gray-400">
+                        <span className="text-green-400">{sc.passed}</span> / <span className="text-red-400">{sc.failed}</span> ({sc.total})
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <div className="h-2 w-28 overflow-hidden rounded-full bg-gray-800">
+                            <div
+                              className={`h-full rounded-full ${pct >= 90 ? 'bg-emerald-500' : pct >= 60 ? 'bg-amber-400' : 'bg-red-500'}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="text-xs font-medium text-gray-300">{pct}%</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-gray-400">
+                        {sc.avgMs ? `${(sc.avgMs / 1000).toFixed(1)}s` : '-'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Recent Notification Deliveries */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Recent Notification Deliveries</h2>
+          <Link href="/integrations" className="text-xs text-blue-400 hover:underline">
+            Manage Channels →
+          </Link>
+        </div>
+
+        {recentDeliveries.length === 0 ? (
+          <div className="rounded-lg border border-gray-800 bg-gray-900/40 p-6 text-center text-sm text-gray-400">
+            No channel notifications dispatched yet.
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-gray-800">
+            <table className="w-full text-xs">
+              <thead className="bg-gray-900/60 uppercase text-gray-400">
+                <tr>
+                  <th className="px-4 py-2.5 text-left">Channel</th>
+                  <th className="px-4 py-2.5 text-left">Name</th>
+                  <th className="px-4 py-2.5 text-left">Status</th>
+                  <th className="px-4 py-2.5 text-left">Run</th>
+                  <th className="px-4 py-2.5 text-left">Details</th>
+                  <th className="px-4 py-2.5 text-left">Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800">
+                {recentDeliveries.map((d) => (
+                  <tr key={d.id} className="hover:bg-gray-900/30">
+                    <td className="px-4 py-2.5 font-mono uppercase text-gray-300">{d.channelType}</td>
+                    <td className="px-4 py-2.5 font-medium text-gray-200">{d.channelName}</td>
+                    <td className="px-4 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-medium ${
+                          d.status === 'sent'
+                            ? 'bg-green-900/40 text-green-300'
+                            : d.status === 'failed'
+                            ? 'bg-red-900/40 text-red-300'
+                            : 'bg-gray-800 text-gray-400'
+                        }`}
+                      >
+                        {d.status.toUpperCase()}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <Link href={`/runs/${d.runId}`} className="font-mono text-blue-400 hover:underline">
+                        {d.runId.slice(0, 8)}…
+                      </Link>
+                    </td>
+                    <td className="px-4 py-2.5 text-red-300">{d.error || '—'}</td>
+                    <td className="px-4 py-2.5 text-gray-400">{d.deliveredAt.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

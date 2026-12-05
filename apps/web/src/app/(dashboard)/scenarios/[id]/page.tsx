@@ -4,6 +4,8 @@ import { eq, desc } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { ScenarioEditor } from './editor';
 
+export const dynamic = 'force-dynamic';
+
 export default async function ScenarioDetailPage({
   params,
 }: {
@@ -26,9 +28,40 @@ export default async function ScenarioDetailPage({
     .orderBy(desc(schema.runs.startedAt))
     .limit(5);
 
+  const integrations = await db
+    .select({
+      id: schema.integrations.id,
+      type: schema.integrations.type,
+      name: schema.integrations.name,
+      enabled: schema.integrations.enabled,
+    })
+    .from(schema.integrations);
+
+  const linkedSchedules = await db
+    .select()
+    .from(schema.schedules)
+    .where(eq(schema.schedules.scenarioId, id));
+
   return (
     <div className="space-y-6">
-      <ScenarioEditor scenario={scenario} recentRuns={recentRuns} />
+      <ScenarioEditor
+        scenario={{
+          ...scenario,
+          updatedAt: scenario.updatedAt.toISOString(),
+        }}
+        recentRuns={recentRuns.map((r) => ({
+          ...r,
+          startedAt: r.startedAt.toISOString(),
+        }))}
+        integrations={integrations}
+        linkedSchedules={linkedSchedules.map((s) => ({
+          id: s.id,
+          cronExpression: s.cronExpression,
+          humanSchedule: s.humanSchedule,
+          enabled: s.enabled,
+          nextRunAt: s.nextRunAt?.toISOString() ?? null,
+        }))}
+      />
     </div>
   );
 }

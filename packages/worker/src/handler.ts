@@ -2,14 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type PgBoss from 'pg-boss';
-import { eq } from 'drizzle-orm';
+import { eq, inArray, or } from 'drizzle-orm';
 import {
   Executor,
   parseConfigFromYaml,
-  configFromPrompt,
+  configFromFlow,
   getDb,
   schema,
   sendAllNotifications,
+  decryptSecret,
+  dispatchAllStoredIntegrations,
+  type StoredIntegrationRecord,
+  type RunResult,
 } from '@qualyx/core';
 import type { RunScenarioJob } from './queue.js';
 
@@ -17,6 +21,59 @@ export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Pro
   for (const job of jobs) {
     await processJob(job);
   }
+}
+
+/**
+ * Persist a screenshot (either a file path on disk or a base64 string) into runScreenshotDir.
+ * Returns the stored basename (safe for URL delivery) or null if nothing could be saved.
+ */
+function persistScreenshot(
+  rawScreenshot: string | undefined,
+  runScreenshotDir: string,
+  ruleId: string,
+): string | null {
+  if (!rawScreenshot || !rawScreenshot.trim()) return null;
+  const trimmed = rawScreenshot.trim();
+
+  // Case 1: existing file on disk
+  if (trimmed.length < 512 && !trimmed.startsWith('data:image/') && fs.existsSync(trimmed)) {
+    try {
+      const destName = path.basename(trimmed);
+      const destPath = path.join(runScreenshotDir, destName);
+      if (path.resolve(trimmed) !== path.resolve(destPath)) {
+        fs.copyFileSync(trimmed, destPath);
+      }
+      return destName;
+    } catch {
+      return null;
+    }
+  }
+
+  // Case 2: base64 data URI or raw base64 image string
+  let ext = 'png';
+  let b64 = trimmed;
+  const dataUriMatch = trimmed.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
+  if (dataUriMatch) {
+    ext = dataUriMatch[1].toLowerCase() === 'jpeg' ? 'jpg' : dataUriMatch[1].toLowerCase();
+    b64 = dataUriMatch[2];
+  }
+
+  // Validate plausible base64 image payload
+  if (b64.length >= 64 && /^[A-Za-z0-9+/=\s]+$/.test(b64.slice(0, 256))) {
+    try {
+      const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
+      if (buf.length >= 32) {
+        const safeRule = ruleId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'shot';
+        const destName = `${safeRule}-${Date.now()}.${ext}`;
+        fs.writeFileSync(path.join(runScreenshotDir, destName), buf);
+        return destName;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 async function dispatchCallbackWebhook(params: {
@@ -50,8 +107,85 @@ async function dispatchCallbackWebhook(params: {
   }
 }
 
+async function dispatchDbIntegrations(params: {
+  runId: string;
+  scenarioName: string;
+  runResult: RunResult;
+  reportUrl?: string;
+  channelIds: string[];
+  scenarioNotifyOn?: 'failure' | 'always' | 'success';
+}): Promise<void> {
+  const db = getDb();
+
+  // Load explicitly bound integrations + all enabled default integrations
+  const whereClause =
+    params.channelIds.length > 0
+      ? or(
+          inArray(schema.integrations.id, params.channelIds),
+          eq(schema.integrations.isDefault, true),
+        )
+      : eq(schema.integrations.isDefault, true);
+
+  const rows = await db.select().from(schema.integrations).where(whereClause);
+  if (rows.length === 0) return;
+
+  const records: StoredIntegrationRecord[] = [];
+  for (const row of rows) {
+    if (!row.enabled) continue;
+    try {
+      const decrypted = decryptSecret(row.configEncrypted);
+      const parsed = JSON.parse(decrypted) as Record<string, unknown>;
+      records.push({
+        id: row.id,
+        type: row.type,
+        name: row.name,
+        enabled: row.enabled,
+        notifyOn: row.notifyOn,
+        config: parsed,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to decrypt integration config';
+      console.warn(`[job:${params.runId}] Integration ${row.name} decrypt error: ${msg}`);
+      await db.insert(schema.notificationDeliveries).values({
+        runId: params.runId,
+        integrationId: row.id,
+        channelType: row.type,
+        channelName: row.name,
+        status: 'failed',
+        error: msg,
+      });
+    }
+  }
+
+  if (records.length === 0) return;
+
+  const outcomes = await dispatchAllStoredIntegrations(
+    records,
+    params.runResult,
+    params.scenarioName,
+    params.reportUrl,
+    params.channelIds.length > 0 ? { overridePolicy: params.scenarioNotifyOn } : undefined,
+  );
+
+  for (const o of outcomes) {
+    await db.insert(schema.notificationDeliveries).values({
+      runId: params.runId,
+      integrationId: o.integrationId,
+      channelType: o.channelType,
+      channelName: o.channelName,
+      status: o.status,
+      error: o.error ?? null,
+    });
+    if (o.status === 'sent') {
+      console.log(`[job:${params.runId}] integration ${o.channelType} (${o.channelName}): sent`);
+    } else if (o.status === 'failed') {
+      console.warn(`[job:${params.runId}] integration ${o.channelType} (${o.channelName}) failed: ${o.error}`);
+    }
+  }
+}
+
 async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
-  const { runId, scenarioId, callbackUrl, callbackSecret, externalRef } = job.data;
+  const { runId, scenarioId, callbackUrl, callbackSecret, externalRef, notificationChannelIds } = job.data;
   const db = getDb();
   const screenshotsRoot = process.env.QUALYX_SCREENSHOTS_DIR || '/var/lib/qualyx/screenshots';
   const runScreenshotDir = path.join(screenshotsRoot, runId);
@@ -69,6 +203,11 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       prompt: schema.scenarios.prompt,
       url: schema.scenarios.url,
       yamlContent: schema.scenarios.yamlContent,
+      severity: schema.scenarios.severity,
+      stepsJson: schema.scenarios.stepsJson,
+      validationsJson: schema.scenarios.validationsJson,
+      notificationChannelIds: schema.scenarios.notificationChannelIds,
+      notifyOn: schema.scenarios.notifyOn,
     })
     .from(schema.scenarios)
     .where(eq(schema.scenarios.id, scenarioId))
@@ -87,14 +226,24 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
     return;
   }
 
+  const effectiveChannelIds = Array.from(
+    new Set([
+      ...(Array.isArray(scenario.notificationChannelIds) ? scenario.notificationChannelIds : []),
+      ...(Array.isArray(notificationChannelIds) ? notificationChannelIds : []),
+    ]),
+  );
+
   let config;
   try {
     if (scenario.prompt && scenario.url) {
-      config = configFromPrompt({
+      config = configFromFlow({
+        scenarioId,
         name: scenario.name,
         url: scenario.url,
         prompt: scenario.prompt,
-        scenarioId,
+        severity: scenario.severity,
+        steps: scenario.stepsJson,
+        validations: scenario.validationsJson,
       });
     } else if (scenario.yamlContent) {
       const result = parseConfigFromYaml(scenario.yamlContent);
@@ -119,19 +268,16 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
     return;
   }
 
-  // Count total tests and update the run record
   const totalTests = config.apps.reduce((sum: number, app: { rules: unknown[] }) => sum + app.rules.length, 0);
   await db
     .update(schema.runs)
     .set({ totalTests })
     .where(eq(schema.runs.id, runId));
 
-  // Track running tallies for incremental updates
   let passedCount = 0;
   let failedCount = 0;
   let skippedCount = 0;
 
-  // Create and run the Executor with DB-updating callbacks
   const executor = new Executor(config, {
     callbacks: {
       onTestStart(app, rule) {
@@ -139,22 +285,8 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       },
 
       async onTestComplete(result) {
-        // Persist any screenshot captured by Executor into the shared runScreenshotDir
-        let savedScreenshot: string | null = result.screenshot ?? null;
-        if (result.screenshot && fs.existsSync(result.screenshot)) {
-          try {
-            const destName = path.basename(result.screenshot);
-            const destPath = path.join(runScreenshotDir, destName);
-            if (path.resolve(result.screenshot) !== path.resolve(destPath)) {
-              fs.copyFileSync(result.screenshot, destPath);
-            }
-            savedScreenshot = destName;
-          } catch (copyErr) {
-            console.warn(`[job:${runId}] Failed to copy screenshot:`, copyErr);
-          }
-        }
+        const savedScreenshot = persistScreenshot(result.screenshot, runScreenshotDir, result.ruleId);
 
-        // Insert individual test result
         await db.insert(schema.testResults).values({
           runId,
           ruleId: result.ruleId,
@@ -172,7 +304,6 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           validationsJson: result.validations,
         });
 
-        // Update running tallies
         if (result.status === 'passed') passedCount++;
         else if (result.status === 'failed') failedCount++;
         else skippedCount++;
@@ -184,7 +315,6 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
 
         console.log(`[job:${runId}] Test complete: ${result.appName} / ${result.ruleName} → ${result.status}`);
 
-        // Check for cancellation between tests
         const [currentRun] = await db
           .select({ status: schema.runs.status })
           .from(schema.runs)
@@ -202,10 +332,13 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
     },
   });
 
+  const appUrl = process.env.APP_URL || process.env.AUTH_URL;
+  const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
+  const reportUrl = baseUrl ? `${baseUrl}/runs/${runId}` : undefined;
+
   try {
     const runResult = await executor.run();
 
-    // Final update with complete results
     await db
       .update(schema.runs)
       .set({
@@ -222,11 +355,17 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
 
     console.log(`[job:${runId}] Run complete: ${runResult.passed}/${runResult.totalTests} passed`);
 
-    const appUrl = process.env.APP_URL || process.env.AUTH_URL;
-    const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
-    const reportUrl = baseUrl ? `${baseUrl}/runs/${runId}` : undefined;
+    // 1) YAML-configured notifications (if any)
     const outcomes = await sendAllNotifications(runResult, config, reportUrl);
     for (const o of outcomes) {
+      await db.insert(schema.notificationDeliveries).values({
+        runId,
+        integrationId: null,
+        channelType: o.channel,
+        channelName: `YAML (${o.channel})`,
+        status: o.ok ? 'sent' : 'failed',
+        error: o.ok ? null : o.error,
+      });
       if (o.ok) {
         console.log(`[job:${runId}] notification ${o.channel}: ok`);
       } else {
@@ -234,7 +373,17 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       }
     }
 
-    // Collect any screenshots written for this run & dispatch signed callback webhook
+    // 2) Stored DB Integrations (Slack, Teams, Telegram, Email, SMS, Webhook)
+    await dispatchDbIntegrations({
+      runId,
+      scenarioName: scenario.name,
+      runResult,
+      reportUrl,
+      channelIds: effectiveChannelIds,
+      scenarioNotifyOn: scenario.notifyOn,
+    });
+
+    // 3) Collect saved screenshots & dispatch signed callback webhook
     let screenshots: string[] = [];
     if (fs.existsSync(runScreenshotDir)) {
       screenshots = fs
@@ -275,14 +424,14 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
 
-    // Don't overwrite 'cancelled' status
     const [currentRun] = await db
       .select({ status: schema.runs.status })
       .from(schema.runs)
       .where(eq(schema.runs.id, runId))
       .limit(1);
 
-    if (currentRun?.status !== 'cancelled') {
+    const isCancelled = currentRun?.status === 'cancelled';
+    if (!isCancelled) {
       await db
         .update(schema.runs)
         .set({
@@ -292,13 +441,48 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           resultJson: { error: message },
         })
         .where(eq(schema.runs.id, runId));
+
+      // Notify configured DB channels about the execution crash too
+      const nowIso = new Date().toISOString();
+      const crashedResult: RunResult = {
+        runId,
+        startedAt: nowIso,
+        completedAt: nowIso,
+        duration: 0,
+        totalTests: Math.max(totalTests, 1),
+        passed: passedCount,
+        failed: Math.max(failedCount, 1),
+        skipped: skippedCount,
+        environment: 'default',
+        results: [
+          {
+            ruleId: scenarioId,
+            ruleName: scenario.name,
+            appName: scenario.name,
+            status: 'failed',
+            severity: scenario.severity || 'high',
+            startedAt: nowIso,
+            completedAt: nowIso,
+            duration: 0,
+            steps: [],
+            validations: [],
+            error: message,
+            retryCount: 0,
+          },
+        ],
+      };
+      await dispatchDbIntegrations({
+        runId,
+        scenarioName: scenario.name,
+        runResult: crashedResult,
+        reportUrl,
+        channelIds: effectiveChannelIds,
+        scenarioNotifyOn: scenario.notifyOn,
+      }).catch((e) => console.warn(`[job:${runId}] Failure notification error:`, e));
     }
 
     console.error(`[job:${runId}] Run failed:`, message);
 
-    const appUrl = process.env.APP_URL || process.env.AUTH_URL;
-    const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
-    const reportUrl = baseUrl ? `${baseUrl}/runs/${runId}` : null;
     let screenshots: string[] = [];
     if (fs.existsSync(runScreenshotDir)) {
       screenshots = fs
@@ -313,14 +497,14 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         run_id: runId,
         scenario_id: scenarioId,
         external_ref: externalRef ?? null,
-        status: currentRun?.status === 'cancelled' ? 'cancelled' : 'failed',
+        status: isCancelled ? 'cancelled' : 'failed',
         passed: passedCount,
         failed: failedCount,
         skipped: skippedCount,
         total_tests: totalTests,
         duration_ms: 0,
         error: message,
-        report_url: reportUrl,
+        report_url: reportUrl ?? null,
         screenshots,
         findings: [],
       },

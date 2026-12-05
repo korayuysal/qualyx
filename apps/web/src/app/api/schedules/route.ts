@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { verifyApiOrSession } from '@/lib/api-auth';
 import { db } from '@/lib/db';
-import { schema } from '@qualyx/core';
+import { parseNaturalSchedule, schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
 import { validateCron, computeNextRunAt } from '@/lib/cron';
 
-export async function GET() {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+export async function GET(request: Request) {
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const schedules = await db
     .select({
@@ -15,6 +15,8 @@ export async function GET() {
       scenarioId: schema.schedules.scenarioId,
       scenarioName: schema.scenarios.name,
       cronExpression: schema.schedules.cronExpression,
+      humanSchedule: schema.schedules.humanSchedule,
+      notificationChannelIds: schema.schedules.notificationChannelIds,
       enabled: schema.schedules.enabled,
       lastRunAt: schema.schedules.lastRunAt,
       nextRunAt: schema.schedules.nextRunAt,
@@ -29,17 +31,34 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const body = await request.json();
   const scenarioId: string | undefined = body.scenarioId;
-  const cronExpression: string | undefined = body.cronExpression;
+  let cronExpression: string | undefined = body.cronExpression;
+  let humanSchedule: string | undefined = body.humanSchedule;
+  const scheduleText: string | undefined = body.scheduleText;
   const enabled: boolean = body.enabled ?? true;
+  const notificationChannelIds: string[] = Array.isArray(body.notificationChannelIds)
+    ? body.notificationChannelIds.map(String)
+    : [];
+
+  if (!cronExpression && scheduleText) {
+    const parsed = parseNaturalSchedule(scheduleText);
+    if (!parsed) {
+      return NextResponse.json(
+        { error: `Could not understand schedule "${scheduleText}". Try "every 15 minutes", "weekdays at 9am", or a 5-field cron.` },
+        { status: 400 },
+      );
+    }
+    cronExpression = parsed.cronExpression;
+    humanSchedule = humanSchedule || parsed.humanLabel;
+  }
 
   if (!scenarioId || !cronExpression) {
     return NextResponse.json(
-      { error: 'scenarioId and cronExpression are required' },
+      { error: 'scenarioId and either cronExpression or scheduleText are required' },
       { status: 400 },
     );
   }
@@ -66,11 +85,21 @@ export async function POST(request: Request) {
     .values({
       scenarioId,
       cronExpression,
+      humanSchedule: humanSchedule || cronExpression,
+      notificationChannelIds,
       enabled,
       nextRunAt,
-      createdBy: session.user?.id,
+      createdBy: identity.userId ?? null,
     })
     .returning();
 
-  return NextResponse.json({ id: created.id }, { status: 201 });
+  return NextResponse.json(
+    {
+      id: created.id,
+      cronExpression: created.cronExpression,
+      humanSchedule: created.humanSchedule,
+      nextRunAt: created.nextRunAt?.toISOString() ?? null,
+    },
+    { status: 201 },
+  );
 }

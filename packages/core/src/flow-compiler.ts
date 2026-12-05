@@ -1,0 +1,427 @@
+import { QualyxConfigSchema, type QualyxConfig } from './types/index.js';
+import { deriveScenarioName } from './scenario-synth.js';
+import type { NotifyPolicy, StoredIntegrationType } from './integrations/dispatcher.js';
+
+export interface ParsedNaturalSchedule {
+  cronExpression: string;
+  humanLabel: string;
+}
+
+export interface CompiledQaFlow {
+  name: string;
+  url: string | null;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  steps: string[];
+  validations: string[];
+  schedule: ParsedNaturalSchedule | null;
+  notificationChannels: StoredIntegrationType[];
+  notifyOn: NotifyPolicy;
+  prompt: string;
+  summary: string;
+}
+
+const WEEKDAY_MAP: Record<string, { num: number; label: string }> = {
+  sunday: { num: 0, label: 'Sunday' },
+  sun: { num: 0, label: 'Sunday' },
+  monday: { num: 1, label: 'Monday' },
+  mon: { num: 1, label: 'Monday' },
+  tuesday: { num: 2, label: 'Tuesday' },
+  tue: { num: 2, label: 'Tuesday' },
+  wednesday: { num: 3, label: 'Wednesday' },
+  wed: { num: 3, label: 'Wednesday' },
+  thursday: { num: 4, label: 'Thursday' },
+  thu: { num: 4, label: 'Thursday' },
+  friday: { num: 5, label: 'Friday' },
+  fri: { num: 5, label: 'Friday' },
+  saturday: { num: 6, label: 'Saturday' },
+  sat: { num: 6, label: 'Saturday' },
+};
+
+function parseTimeOfDay(text: string): { hour: number; minute: number; formatted: string } | null {
+  // Matches "at 9am", "at 9:30 pm", "at 14:15", "at 8:00am", "at 9 o'clock"
+  const m = text.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = m[2] ? Number(m[2]) : 0;
+  const meridiem = m[3]?.toLowerCase();
+
+  if (minute < 0 || minute > 59) return null;
+  if (meridiem === 'pm' && hour < 12) hour += 12;
+  if (meridiem === 'am' && hour === 12) hour = 0;
+  if (hour < 0 || hour > 23) return null;
+
+  const formatted = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return { hour, minute, formatted };
+}
+
+/**
+ * Parse natural-language schedule phrases (or raw 5-field cron) into a valid cron expression.
+ */
+export function parseNaturalSchedule(input: string): ParsedNaturalSchedule | null {
+  const text = input.trim();
+  if (!text) return null;
+
+  // Raw 5-field cron expression explicitly provided
+  const rawCron = text.match(/(?:^|\s)((?:\*\/\d+|\d+|\*|\d+-\d+|\d+(?:,\d+)+)\s+(?:\*\/\d+|\d+|\*|\d+-\d+)\s+(?:\*\/\d+|\d+|\*)\s+(?:\*\/\d+|\d+|\*)\s+(?:\*\/\d+|\d+|\*|\d+-\d+|\d+(?:,\d+)+))(?:\s|$)/);
+  if (rawCron) {
+    const expr = rawCron[1].trim();
+    if (expr.split(/\s+/).length === 5) {
+      return { cronExpression: expr, humanLabel: `Custom schedule (${expr})` };
+    }
+  }
+
+  const lower = text.toLowerCase();
+
+  // Every N minutes
+  const everyMin = lower.match(/\bevery\s+(\d{1,2})\s*(?:min|mins|minute|minutes)\b/);
+  if (everyMin) {
+    const n = Math.max(1, Math.min(59, Number(everyMin[1])));
+    return { cronExpression: `*/${n} * * * *`, humanLabel: `Every ${n} minutes` };
+  }
+
+  // Every minute
+  if (/\bevery\s+minute\b/.test(lower)) {
+    return { cronExpression: '* * * * *', humanLabel: 'Every minute' };
+  }
+
+  // Every N hours
+  const everyHours = lower.match(/\bevery\s+(\d{1,2})\s*(?:hr|hrs|hour|hours)\b/);
+  if (everyHours) {
+    const n = Math.max(1, Math.min(23, Number(everyHours[1])));
+    return { cronExpression: `0 */${n} * * *`, humanLabel: `Every ${n} hours` };
+  }
+
+  // Hourly / every hour
+  if (/\b(?:hourly|every\s+hour)\b/.test(lower)) {
+    return { cronExpression: '0 * * * *', humanLabel: 'Every hour' };
+  }
+
+  const time = parseTimeOfDay(lower);
+
+  // Specific weekday (e.g. "every Monday at 10am", "on Fridays at 17:00")
+  const weekdayMatch = lower.match(
+    /\b(?:every|on)\s+(sunday|sun|monday|mon|tuesday|tue|wednesday|wed|thursday|thu|friday|fri|saturday|sat)s?\b/,
+  );
+  if (weekdayMatch) {
+    const day = WEEKDAY_MAP[weekdayMatch[1]];
+    const h = time?.hour ?? 9;
+    const m = time?.minute ?? 0;
+    const f = time?.formatted ?? '09:00';
+    return {
+      cronExpression: `${m} ${h} * * ${day.num}`,
+      humanLabel: `Every ${day.label} at ${f}`,
+    };
+  }
+
+  // Weekdays / business days / workdays
+  if (/\b(?:every\s+weekday|weekdays|business\s+days|workdays|mon(?:day)?\s*(?:-|to)\s*fri(?:day)?)\b/.test(lower)) {
+    const h = time?.hour ?? 9;
+    const m = time?.minute ?? 0;
+    const f = time?.formatted ?? '09:00';
+    return {
+      cronExpression: `${m} ${h} * * 1-5`,
+      humanLabel: `Weekdays at ${f}`,
+    };
+  }
+
+  // Weekends
+  if (/\b(?:every\s+weekend|weekends)\b/.test(lower)) {
+    const h = time?.hour ?? 10;
+    const m = time?.minute ?? 0;
+    const f = time?.formatted ?? '10:00';
+    return {
+      cronExpression: `${m} ${h} * * 0,6`,
+      humanLabel: `Weekends at ${f}`,
+    };
+  }
+
+  // Twice a day
+  if (/\btwice\s+(?:a\s+day|daily)\b/.test(lower)) {
+    return { cronExpression: '0 9,18 * * *', humanLabel: 'Twice daily (09:00 & 18:00)' };
+  }
+
+  // Nightly / midnight
+  if (/\b(?:nightly|every\s+night|midnight)\b/.test(lower)) {
+    const h = time?.hour ?? 2;
+    const m = time?.minute ?? 0;
+    const f = time?.formatted ?? '02:00';
+    return { cronExpression: `${m} ${h} * * *`, humanLabel: `Nightly at ${f}` };
+  }
+
+  // Every morning / daily / every day
+  if (/\b(?:daily|every\s+day|every\s+morning|each\s+morning)\b/.test(lower)) {
+    const h = time?.hour ?? 9;
+    const m = time?.minute ?? 0;
+    const f = time?.formatted ?? '09:00';
+    return { cronExpression: `${m} ${h} * * *`, humanLabel: `Daily at ${f}` };
+  }
+
+  // Weekly
+  if (/\b(?:weekly|every\s+week)\b/.test(lower)) {
+    const h = time?.hour ?? 9;
+    const m = time?.minute ?? 0;
+    const f = time?.formatted ?? '09:00';
+    return { cronExpression: `${m} ${h} * * 1`, humanLabel: `Weekly (Monday at ${f})` };
+  }
+
+  // Explicit "at HH:MM" without period implies daily
+  if (time && /\b(?:run|test|check|schedule)\b/.test(lower)) {
+    return {
+      cronExpression: `${time.minute} ${time.hour} * * *`,
+      humanLabel: `Daily at ${time.formatted}`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Extract target URL from a plain-English QA description.
+ */
+export function extractUrlFromBrief(brief: string): string | null {
+  const fullUrl = brief.match(/https?:\/\/[^\s,;)>"']+/i);
+  if (fullUrl) {
+    return fullUrl[0].replace(/[.,;:!?]+$/, '');
+  }
+  const bareDomain = brief.match(/\b((?:[a-z0-9-]+\.)+(?:com|io|dev|app|net|org|co|ai|eu|cz|de|uk|cloud)(?:\/[^\s,;)>"']*)?)\b/i);
+  if (bareDomain && !bareDomain[1].includes('@')) {
+    return `https://${bareDomain[1].replace(/[.,;:!?]+$/, '')}`;
+  }
+  return null;
+}
+
+/**
+ * Detect requested notification channels from natural language.
+ */
+export function detectNotificationChannels(brief: string): StoredIntegrationType[] {
+  const lower = brief.toLowerCase();
+  const found = new Set<StoredIntegrationType>();
+  if (/\bslack\b/.test(lower)) found.add('slack');
+  if (/\b(?:ms\s*teams|microsoft\s*teams|\bteams\b)\b/.test(lower)) found.add('teams');
+  if (/\b(?:telegram|\btg\b)\b/.test(lower)) found.add('telegram');
+  if (/\b(?:e-?mail|mail\s+me|inbox|smtp)\b/.test(lower)) found.add('email');
+  if (/\b(?:sms|text\s+message|twilio|phone\s+alert)\b/.test(lower)) found.add('sms');
+  if (/\bwebhook\b/.test(lower)) found.add('webhook');
+  return Array.from(found);
+}
+
+/**
+ * Detect notification trigger policy (always vs failure vs success).
+ */
+export function detectNotifyPolicy(brief: string): NotifyPolicy {
+  const lower = brief.toLowerCase();
+  if (
+    /\b(?:always\s+(?:notify|alert|send)|every\s+run|every\s+time|send\s+(?:a\s+)?(?:daily\s+|full\s+)?report|even\s+when\s+it\s+passes|on\s+pass\s+and\s+fail)\b/.test(
+      lower,
+    )
+  ) {
+    return 'always';
+  }
+  if (/\bonly\s+(?:on\s+)?success|when\s+it\s+passes\b/.test(lower)) {
+    return 'success';
+  }
+  return 'failure';
+}
+
+function inferSeverity(brief: string): 'critical' | 'high' | 'medium' | 'low' {
+  const lower = brief.toLowerCase();
+  if (/\b(?:checkout|payment|stripe|billing|login|sign\s*in|auth|oauth|production|critical|order|purchase)\b/.test(lower)) {
+    return 'critical';
+  }
+  if (/\b(?:signup|register|onboarding|search|cart|booking|dashboard|api|high)\b/.test(lower)) {
+    return 'high';
+  }
+  if (/\b(?:cosmetic|typo|footer|blog|low\s+priority)\b/.test(lower)) {
+    return 'low';
+  }
+  return 'medium';
+}
+
+function isNotificationOnlyClause(clause: string): boolean {
+  const lower = clause.toLowerCase().trim();
+  return /^(?:and\s+)?(?:notify|alert|send|report|post|ping|message)\b/.test(lower) &&
+    /\b(?:slack|teams|telegram|email|e-mail|sms|webhook|channel|fail|passes|report)\b/.test(lower);
+}
+
+function isValidationClause(clause: string): boolean {
+  const lower = clause.toLowerCase().trim();
+  return /^(?:and\s+)?(?:verify|check|ensure|confirm|make\s+sure|assert|expect|validate)\b/.test(lower) ||
+    /\b(?:should\s+(?:be|show|display|load|work|match|contain|not)|must\s+(?:be|show|display|load|contain|not)|zero\s+console\s+errors|no\s+(?:js|javascript|console)\s+errors)\b/.test(lower);
+}
+
+function cleanClause(raw: string): string {
+  return raw
+    .replace(/^[-*•\d.)\s]+/, '')
+    .replace(/^(?:then|and\s+then|next|after\s+that|finally|and)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function capitalize(s: string): string {
+  return s.length === 0 ? s : s[0].toUpperCase() + s.slice(1);
+}
+
+/**
+ * Compile a plain-English human or AI agent QA description into a complete,
+ * structured, executable QA Flow (target URL, steps, validations, schedule, channels).
+ */
+export function compileQaBriefToFlow(input: {
+  brief: string;
+  url?: string;
+  name?: string;
+}): CompiledQaFlow {
+  const brief = input.brief.trim();
+  const url = input.url?.trim() || extractUrlFromBrief(brief);
+  const schedule = parseNaturalSchedule(brief);
+  const notificationChannels = detectNotificationChannels(brief);
+  const notifyOn = detectNotifyPolicy(brief);
+  const severity = inferSeverity(brief);
+
+  // Split brief into candidate lines/clauses
+  const lines = brief
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const rawClauses: string[] = [];
+  if (lines.length >= 2) {
+    for (const line of lines) {
+      // Strip leading header labels like "Steps:" or "Acceptance Criteria:"
+      if (/^(?:steps|validations|acceptance\s+criteria|notifications|schedule)\s*:$/i.test(line)) {
+        continue;
+      }
+      rawClauses.push(line);
+    }
+  } else {
+    // Single paragraph — split on sentence boundaries, semicolons, " then ", or comma-clauses
+    // First remove URL temporarily so dots in URLs don't split sentences
+    const urlPlaceholder = '__URL_TOKEN__';
+    const masked = url ? brief.replace(url, urlPlaceholder) : brief;
+    const segments = masked
+      .split(/(?:;\s*|\.\s+|\s+then\s+|,\s+(?=(?:click|open|enter|fill|type|select|submit|add|go\s+to|navigate|verify|check|ensure|make\s+sure|confirm|assert|notify|alert|send)\b))/i)
+      .map((s) => (url ? s.replaceAll(urlPlaceholder, url) : s).trim())
+      .filter(Boolean);
+    rawClauses.push(...segments);
+  }
+
+  const steps: string[] = [];
+  const validations: string[] = [];
+
+  for (const raw of rawClauses) {
+    // Strip trailing colon intro like "Test https://example.com every weekday at 9am: ..."
+    let text = raw;
+    const colonIdx = text.indexOf(': ');
+    if (colonIdx > 0 && colonIdx < 110 && !/^https?:/i.test(text.slice(colonIdx - 5, colonIdx + 2))) {
+      const prefix = text.slice(0, colonIdx);
+      const rest = text.slice(colonIdx + 2);
+      if (/\b(?:test|verify|check|every|daily|weekly|hourly|http)\b/i.test(prefix) && rest.length > 8) {
+        text = rest;
+      }
+    }
+
+    const cleaned = cleanClause(text);
+    if (!cleaned || cleaned.length < 3) continue;
+    if (isNotificationOnlyClause(cleaned)) continue;
+
+    // Strip embedded trailing notification suffix like "and alert us on Slack if it fails"
+    const withoutNotif = cleaned
+      .replace(/,?\s*\b(?:and\s+)?(?:notify|alert|send\s+(?:results|reports|alerts)?|ping|report)\s+(?:us\s+|me\s+|the\s+team\s+)?(?:on|via|to|in)\s+(?:slack|teams|telegram|email|e-mail|sms|webhook).*$/i, '')
+      .trim();
+    if (!withoutNotif) continue;
+
+    if (isValidationClause(withoutNotif)) {
+      validations.push(capitalize(withoutNotif));
+    } else {
+      steps.push(capitalize(withoutNotif));
+    }
+  }
+
+  // Ensure at least one executable step and one validation exist
+  if (steps.length === 0) {
+    steps.push(url ? `Open ${url} and execute the requested user journey` : capitalize(brief));
+  } else if (url && !steps[0].includes(url) && !/\b(?:open|navigate|visit|go\s+to)\b/i.test(steps[0])) {
+    steps.unshift(`Navigate to ${url} and wait for the page to finish loading`);
+  }
+
+  if (validations.length === 0) {
+    validations.push('Target user flow completes without errors');
+  }
+  if (!validations.some((v) => /console|javascript|runtime/i.test(v))) {
+    validations.push('Zero uncaught JavaScript console errors on the page');
+  }
+
+  const derivedName = input.name?.trim() || deriveScenarioName(steps[0] || brief, url || 'https://app.local');
+
+  const promptParts = [
+    brief,
+    '',
+    'Structured Steps:',
+    ...steps.map((s, i) => `${i + 1}. ${s}`),
+    '',
+    'Acceptance Validations:',
+    ...validations.map((v) => `- ${v}`),
+  ];
+
+  const summaryBits = [
+    `${steps.length} step${steps.length === 1 ? '' : 's'}`,
+    `${validations.length} validation${validations.length === 1 ? '' : 's'}`,
+  ];
+  if (schedule) summaryBits.push(`scheduled ${schedule.humanLabel.toLowerCase()}`);
+  if (notificationChannels.length > 0) {
+    summaryBits.push(`notifies ${notificationChannels.join(', ')} (${notifyOn})`);
+  }
+
+  return {
+    name: derivedName,
+    url,
+    severity,
+    steps,
+    validations,
+    schedule,
+    notificationChannels,
+    notifyOn,
+    prompt: promptParts.join('\n'),
+    summary: summaryBits.join(' · '),
+  };
+}
+
+/**
+ * Convert a compiled or stored flow scenario directly into an executable QualyxConfig
+ * with screenshots enabled on both failure and success for full visual QA proof.
+ */
+export function configFromFlow(input: {
+  scenarioId: string;
+  name: string;
+  url: string;
+  prompt: string;
+  severity?: 'critical' | 'high' | 'medium' | 'low';
+  steps?: string[] | null;
+  validations?: string[] | null;
+}): QualyxConfig {
+  const steps = input.steps && input.steps.length > 0 ? input.steps : [input.prompt];
+  const validations = input.validations && input.validations.length > 0 ? input.validations : undefined;
+
+  return QualyxConfigSchema.parse({
+    organization: { name: input.name },
+    apps: [
+      {
+        name: input.name,
+        url: input.url,
+        screenshots: {
+          on_failure: true,
+          on_success: true,
+          each_step: false,
+        },
+        rules: [
+          {
+            id: input.scenarioId,
+            name: input.name,
+            severity: input.severity ?? 'medium',
+            steps,
+            validations,
+          },
+        ],
+      },
+    ],
+  });
+}
