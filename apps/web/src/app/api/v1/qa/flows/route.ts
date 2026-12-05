@@ -1,16 +1,23 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { verifyApiOrSession } from '@/lib/api-auth';
+import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
-import { compileQaBriefToFlow, parseNaturalSchedule, schema } from '@qualyx/core';
+import {
+  HttpUrlSchema,
+  HttpsUrlSchema,
+  compileQaBriefToFlow,
+  parseNaturalSchedule,
+  schema,
+} from '@qualyx/core';
 import { computeNextRunAt, validateCron } from '@/lib/cron';
 import { desc, eq } from 'drizzle-orm';
 
 const CreateFlowSchema = z.object({
   brief: z.string().trim().min(3, 'brief is required'),
   name: z.string().trim().optional(),
-  url: z.string().url().optional(),
+  url: HttpUrlSchema.optional(),
   description: z.string().optional(),
   severity: z.enum(['critical', 'high', 'medium', 'low']).optional(),
   steps: z.array(z.string().trim().min(1)).optional(),
@@ -19,12 +26,12 @@ const CreateFlowSchema = z.object({
   schedule_cron: z.string().trim().optional(),
   human_schedule: z.string().trim().optional(),
   enable_schedule: z.boolean().optional(),
-  notification_channel_ids: z.array(z.string().uuid()).optional(),
+  notification_channel_ids: z.array(z.string().uuid()).max(20).optional(),
   notify_on: z.enum(['failure', 'always', 'success']).optional(),
   run_now: z.boolean().default(false),
-  callback_url: z.string().url().optional(),
-  callback_secret: z.string().optional(),
-  external_ref: z.string().optional(),
+  callback_url: HttpsUrlSchema.optional(),
+  callback_secret: z.string().max(256).optional(),
+  external_ref: z.string().max(200).optional(),
 });
 
 export async function GET(request: Request) {
@@ -76,8 +83,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const raw = await request.json();
-  const parsed = CreateFlowSchema.safeParse(raw);
+  const bodyRes = await parseJsonBody(request);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const parsed = CreateFlowSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? 'Invalid QA flow payload' },
@@ -93,16 +102,50 @@ export async function POST(request: Request) {
   });
 
   const finalUrl = data.url || compiled.url;
-  if (!finalUrl) {
+  if (!finalUrl || !HttpUrlSchema.safeParse(finalUrl).success) {
     return NextResponse.json(
-      { error: 'Please include a target website URL (e.g. https://app.example.com) in your description or url field.' },
+      { error: 'Please include a valid http(s) website URL (e.g. https://app.example.com) in your description or url field.' },
       { status: 400 },
     );
   }
 
+  // Validate schedule BEFORE writing anything to PostgreSQL
+  let scheduleCron = data.schedule_cron;
+  let humanSchedule = data.human_schedule;
+
+  if (!scheduleCron && data.schedule_text) {
+    const parsedSched = parseNaturalSchedule(data.schedule_text);
+    if (!parsedSched) {
+      return NextResponse.json(
+        {
+          error: `Could not understand schedule "${data.schedule_text}". Use an exact interval (e.g. every 15 minutes, hourly, weekdays at 9am) or a 5-field cron.`,
+        },
+        { status: 400 },
+      );
+    }
+    scheduleCron = parsedSched.cronExpression;
+    humanSchedule = humanSchedule || parsedSched.humanLabel;
+  }
+  if (!scheduleCron && data.enable_schedule !== false && compiled.schedule) {
+    scheduleCron = compiled.schedule.cronExpression;
+    humanSchedule = humanSchedule || compiled.schedule.humanLabel;
+  }
+
+  let nextRunAt: Date | null = null;
+  if (scheduleCron && data.enable_schedule !== false) {
+    const cronCheck = validateCron(scheduleCron);
+    if (!cronCheck.valid) {
+      return NextResponse.json(
+        { error: `Invalid schedule cron expression: ${cronCheck.error}` },
+        { status: 400 },
+      );
+    }
+    nextRunAt = computeNextRunAt(scheduleCron);
+  }
+
   // Resolve notification channel IDs (explicit > mentioned channel types > defaults)
   let channelIds = data.notification_channel_ids;
-  if (!channelIds) {
+  if (channelIds === undefined) {
     const allIntegrations = await db
       .select()
       .from(schema.integrations)
@@ -128,103 +171,101 @@ export async function POST(request: Request) {
   const finalSeverity = data.severity ?? compiled.severity;
   const finalNotifyOn = data.notify_on ?? compiled.notifyOn;
 
-  const [scenario] = await db
-    .insert(schema.scenarios)
-    .values({
-      name: finalName,
-      description: data.description || compiled.summary,
-      prompt: compiled.prompt,
-      url: finalUrl,
-      severity: finalSeverity,
-      stepsJson: finalSteps,
-      validationsJson: finalValidations,
-      notificationChannelIds: channelIds,
-      notifyOn: finalNotifyOn,
-      createdBy: identity.userId ?? null,
-      updatedBy: identity.userId ?? null,
-    })
-    .returning();
+  // Atomic transaction for scenario + optional schedule + optional run record
+  const { scenario, createdSchedule, createdRun } = await db.transaction(async (tx) => {
+    const [sc] = await tx
+      .insert(schema.scenarios)
+      .values({
+        name: finalName,
+        description: data.description || compiled.summary,
+        prompt: compiled.prompt,
+        url: finalUrl,
+        severity: finalSeverity,
+        stepsJson: finalSteps,
+        validationsJson: finalValidations,
+        notificationChannelIds: channelIds,
+        notifyOn: finalNotifyOn,
+        createdBy: identity.userId ?? null,
+        updatedBy: identity.userId ?? null,
+      })
+      .returning();
 
-  // Resolve optional schedule (explicit cron/text OR parsed from brief unless disabled)
-  let scheduleCron = data.schedule_cron;
-  let humanSchedule = data.human_schedule;
-
-  if (!scheduleCron && data.schedule_text) {
-    const parsedSched = parseNaturalSchedule(data.schedule_text);
-    if (parsedSched) {
-      scheduleCron = parsedSched.cronExpression;
-      humanSchedule = humanSchedule || parsedSched.humanLabel;
+    let sched: typeof schema.schedules.$inferSelect | null = null;
+    if (scheduleCron && nextRunAt && data.enable_schedule !== false) {
+      const [insertedSched] = await tx
+        .insert(schema.schedules)
+        .values({
+          scenarioId: sc.id,
+          cronExpression: scheduleCron,
+          humanSchedule: humanSchedule ?? scheduleCron,
+          notificationChannelIds: channelIds,
+          enabled: true,
+          nextRunAt,
+          createdBy: identity.userId ?? null,
+        })
+        .returning();
+      sched = insertedSched;
     }
-  }
-  if (!scheduleCron && data.enable_schedule !== false && compiled.schedule) {
-    scheduleCron = compiled.schedule.cronExpression;
-    humanSchedule = humanSchedule || compiled.schedule.humanLabel;
-  }
 
-  let createdSchedule: typeof schema.schedules.$inferSelect | null = null;
-  if (scheduleCron && data.enable_schedule !== false) {
-    const cronCheck = validateCron(scheduleCron);
-    if (!cronCheck.valid) {
+    let runRow: typeof schema.runs.$inferSelect | null = null;
+    if (data.run_now) {
+      const [insertedRun] = await tx
+        .insert(schema.runs)
+        .values({
+          scenarioId: sc.id,
+          status: 'running',
+          triggeredBy: identity.mode === 'api_key' ? 'api' : 'manual',
+          triggeredByUser: identity.userId ?? null,
+        })
+        .returning();
+      runRow = insertedRun;
+    }
+
+    return { scenario: sc, createdSchedule: sched, createdRun: runRow };
+  });
+
+  if (createdRun) {
+    try {
+      const boss = await getBoss();
+      await boss.send(
+        JOB_RUN_SCENARIO,
+        {
+          runId: createdRun.id,
+          scenarioId: scenario.id,
+          callbackUrl: data.callback_url,
+          callbackSecret: data.callback_secret,
+          externalRef: data.external_ref,
+          notificationChannelIds: channelIds,
+        },
+        { id: createdRun.id },
+      );
+    } catch (err) {
+      await db
+        .update(schema.runs)
+        .set({
+          status: 'failed',
+          completedAt: new Date(),
+          resultJson: { error: err instanceof Error ? err.message : 'Queue dispatch failed' },
+        })
+        .where(eq(schema.runs.id, createdRun.id));
       return NextResponse.json(
-        { error: `Invalid schedule cron expression: ${cronCheck.error}` },
-        { status: 400 },
+        { error: 'Scenario saved, but failed to enqueue immediate run' },
+        { status: 503 },
       );
     }
-    const [sched] = await db
-      .insert(schema.schedules)
-      .values({
-        scenarioId: scenario.id,
-        cronExpression: scheduleCron,
-        humanSchedule: humanSchedule ?? scheduleCron,
-        notificationChannelIds: channelIds,
-        enabled: true,
-        nextRunAt: computeNextRunAt(scheduleCron),
-        createdBy: identity.userId ?? null,
-      })
-      .returning();
-    createdSchedule = sched;
   }
 
-  let createdRunId: string | null = null;
-  const appUrl = (process.env.APP_URL || process.env.AUTH_URL || '').replace(/\/$/, '');
-
-  if (data.run_now) {
-    const [run] = await db
-      .insert(schema.runs)
-      .values({
-        scenarioId: scenario.id,
-        status: 'running',
-        triggeredBy: identity.mode === 'api_key' ? 'api' : 'manual',
-        triggeredByUser: identity.userId ?? null,
-      })
-      .returning();
-    createdRunId = run.id;
-
-    const boss = await getBoss();
-    await boss.send(
-      JOB_RUN_SCENARIO,
-      {
-        runId: run.id,
-        scenarioId: scenario.id,
-        callbackUrl: data.callback_url,
-        callbackSecret: data.callback_secret,
-        externalRef: data.external_ref,
-        notificationChannelIds: channelIds,
-      },
-      { id: run.id },
-    );
-  }
-
+  const appUrl = getAppBaseUrl();
   return NextResponse.json(
     {
       scenario_id: scenario.id,
       schedule_id: createdSchedule?.id ?? null,
-      run_id: createdRunId,
+      run_id: createdRun?.id ?? null,
       scenario_url: appUrl ? `${appUrl}/scenarios/${scenario.id}` : `/scenarios/${scenario.id}`,
-      report_url: createdRunId
+      report_url: createdRun
         ? appUrl
-          ? `${appUrl}/runs/${createdRunId}`
-          : `/runs/${createdRunId}`
+          ? `${appUrl}/runs/${createdRun.id}`
+          : `/runs/${createdRun.id}`
         : null,
       flow: {
         name: finalName,

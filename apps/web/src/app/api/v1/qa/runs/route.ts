@@ -3,19 +3,20 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
 import { verifyApiOrSession } from '@/lib/api-auth';
-import { compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
+import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
+import { HttpUrlSchema, HttpsUrlSchema, compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
 import { desc } from 'drizzle-orm';
 
 const CreateQaRunSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
-  url: z.string().url(),
+  url: HttpUrlSchema,
   task_description: z.string().trim().min(2).max(8000),
   acceptance_criteria: z.array(z.string().trim().min(1)).optional(),
-  callback_url: z.string().url().optional(),
+  callback_url: HttpsUrlSchema.optional(),
   callback_secret: z.string().max(256).optional(),
   external_ref: z.string().max(200).optional(),
   environment: z.string().max(64).optional(),
-  notification_channel_ids: z.array(z.string().uuid()).optional(),
+  notification_channel_ids: z.array(z.string().uuid()).max(20).optional(),
 });
 
 export async function GET(request: Request) {
@@ -53,9 +54,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized (provide Bearer QUALYX_API_KEY or session)' }, { status: 401 });
   }
 
+  const bodyRes = await parseJsonBody(request);
+  if (!bodyRes.ok) return bodyRes.response;
+
   let parsed;
   try {
-    parsed = CreateQaRunSchema.parse(await request.json());
+    parsed = CreateQaRunSchema.parse(bodyRes.data);
   } catch (err) {
     return NextResponse.json(
       { error: 'Invalid QA run request', detail: err instanceof Error ? err.message : String(err) },
@@ -131,7 +135,7 @@ export async function POST(request: Request) {
     { id: run.id },
   );
 
-  const baseUrl = (process.env.APP_URL || process.env.AUTH_URL || '').replace(/\/$/, '');
+  const baseUrl = getAppBaseUrl();
   return NextResponse.json(
     {
       run_id: run.id,

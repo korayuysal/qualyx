@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { schema, encryptSecret, buildIntegrationPreview } from '@qualyx/core';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { normalizeChannelConfig, validateChannelConfig } from '@/lib/integrations';
 
 const PatchIntegrationSchema = z.object({
@@ -24,6 +25,10 @@ export async function GET(
   }
 
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
+  }
+
   const [row] = await db
     .select()
     .from(schema.integrations)
@@ -56,8 +61,15 @@ export async function PATCH(
   if (!identity.authorized) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (!isAdminIdentity(identity)) {
+    return NextResponse.json({ error: 'Admin role required to manage integrations' }, { status: 403 });
+  }
 
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
+  }
+
   const [existing] = await db
     .select()
     .from(schema.integrations)
@@ -66,8 +78,10 @@ export async function PATCH(
 
   if (!existing) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
 
-  const raw = await request.json();
-  const parsed = PatchIntegrationSchema.safeParse(raw);
+  const bodyRes = await parseJsonBody(request);
+  if (!bodyRes.ok) return bodyRes.response;
+
+  const parsed = PatchIntegrationSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? 'Invalid update payload' },
@@ -86,9 +100,13 @@ export async function PATCH(
 
   if (parsed.data.config !== undefined) {
     const normalized = normalizeChannelConfig(existing.type, parsed.data.config);
-    const err = validateChannelConfig(existing.type, normalized);
+    const err = await validateChannelConfig(existing.type, normalized);
     if (err) return NextResponse.json({ error: err }, { status: 400 });
-    updates.configEncrypted = encryptSecret(JSON.stringify(normalized));
+    updates.configEncrypted = encryptSecret(
+      JSON.stringify(normalized),
+      undefined,
+      `${existing.id}:${existing.type}`,
+    );
     updates.configPreview = buildIntegrationPreview(existing.type, normalized);
   }
 
@@ -121,8 +139,25 @@ export async function DELETE(
   if (!identity.authorized) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (!isAdminIdentity(identity)) {
+    return NextResponse.json({ error: 'Admin role required to delete integrations' }, { status: 403 });
+  }
 
   const { id } = await params;
-  await db.delete(schema.integrations).where(eq(schema.integrations.id, id));
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.integrations).where(eq(schema.integrations.id, id));
+    // Clean up any dangling references in scenario/schedule channel arrays
+    await tx.execute(
+      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE notification_channel_ids ? ${id}`,
+    );
+    await tx.execute(
+      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE notification_channel_ids ? ${id}`,
+    );
+  });
+
   return NextResponse.json({ success: true });
 }

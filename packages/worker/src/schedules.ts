@@ -24,12 +24,15 @@ export async function handleScheduleTick(
 
   const db = getDb();
   const now = new Date();
+  const slotKey = Math.floor(now.getTime() / 60_000);
 
   const dueSchedules = await db
     .select({
       id: schema.schedules.id,
       scenarioId: schema.schedules.scenarioId,
       cronExpression: schema.schedules.cronExpression,
+      lastRunAt: schema.schedules.lastRunAt,
+      nextRunAt: schema.schedules.nextRunAt,
       notificationChannelIds: schema.schedules.notificationChannelIds,
     })
     .from(schema.schedules)
@@ -46,7 +49,31 @@ export async function handleScheduleTick(
   if (dueSchedules.length === 0) return;
 
   for (const schedule of dueSchedules) {
+    let claimedSchedule = false;
     try {
+      const nextRunAt = computeNextRunAt(schedule.cronExpression, now);
+
+      // Atomically claim the due schedule slot so concurrent workers cannot double-enqueue
+      const claimed = await db
+        .update(schema.schedules)
+        .set({ lastRunAt: now, nextRunAt, updatedAt: now })
+        .where(
+          and(
+            eq(schema.schedules.id, schedule.id),
+            eq(schema.schedules.enabled, true),
+            or(
+              isNull(schema.schedules.nextRunAt),
+              lte(schema.schedules.nextRunAt, now),
+            ),
+          ),
+        )
+        .returning({ id: schema.schedules.id });
+
+      if (claimed.length === 0) {
+        continue;
+      }
+      claimedSchedule = true;
+
       const [run] = await db
         .insert(schema.runs)
         .values({
@@ -56,30 +83,46 @@ export async function handleScheduleTick(
         })
         .returning({ id: schema.runs.id });
 
-      await boss.send(
-        JOB_RUN_SCENARIO,
-        {
-          runId: run.id,
-          scenarioId: schedule.scenarioId,
-          notificationChannelIds:
-            Array.isArray(schedule.notificationChannelIds) && schedule.notificationChannelIds.length > 0
-              ? schedule.notificationChannelIds
-              : undefined,
-        },
-        { id: run.id },
-      );
-
-      const nextRunAt = computeNextRunAt(schedule.cronExpression, now);
-
-      await db
-        .update(schema.schedules)
-        .set({ lastRunAt: now, nextRunAt, updatedAt: now })
-        .where(eq(schema.schedules.id, schedule.id));
+      try {
+        await boss.send(
+          JOB_RUN_SCENARIO,
+          {
+            runId: run.id,
+            scenarioId: schedule.scenarioId,
+            notificationChannelIds:
+              Array.isArray(schedule.notificationChannelIds) && schedule.notificationChannelIds.length > 0
+                ? schedule.notificationChannelIds
+                : undefined,
+          },
+          { id: run.id, singletonKey: `schedule:${schedule.id}:${slotKey}` },
+        );
+      } catch (enqueueErr) {
+        // Mark the run failed AND restore schedule claim so next tick retries without dropping the scheduled run
+        await db
+          .update(schema.runs)
+          .set({
+            status: 'failed',
+            completedAt: new Date(),
+            resultJson: {
+              error: enqueueErr instanceof Error ? enqueueErr.message : 'Failed to enqueue scheduled job',
+            },
+          })
+          .where(eq(schema.runs.id, run.id));
+        throw enqueueErr;
+      }
 
       console.log(
         `[tick] Enqueued run ${run.id} for schedule ${schedule.id} (next: ${nextRunAt.toISOString()})`,
       );
     } catch (error) {
+      if (claimedSchedule) {
+        // Roll back claim to previous nextRunAt so a transient failure never silently skips a daily/weekly schedule
+        await db
+          .update(schema.schedules)
+          .set({ lastRunAt: schedule.lastRunAt, nextRunAt: schedule.nextRunAt, updatedAt: new Date() })
+          .where(eq(schema.schedules.id, schedule.id))
+          .catch(() => {});
+      }
       const message = error instanceof Error ? error.message : 'Unknown error';
       console.error(`[tick] Failed to dispatch schedule ${schedule.id}:`, message);
     }

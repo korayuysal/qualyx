@@ -2,28 +2,38 @@ import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
 import { desc, eq, gte, sql } from 'drizzle-orm';
 import Link from 'next/link';
+import { LocalTime } from '@/components/local-time';
 
 export const dynamic = 'force-dynamic';
 
 export default async function MonitoringPage() {
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
-  const recentRuns = await db
+  // Full 7-day SQL aggregation (uncapped — accurate even with 15-minute high-frequency schedules)
+  const [summary7d] = await db
     .select({
-      id: schema.runs.id,
+      total: sql<number>`count(*)`,
+      passed: sql<number>`coalesce(sum(case when ${schema.runs.status} = 'completed' and ${schema.runs.failed} = 0 then 1 else 0 end), 0)`,
+      avgDurationMs: sql<number>`coalesce(avg(case when ${schema.runs.duration} > 0 then ${schema.runs.duration} else null end), 0)`,
+    })
+    .from(schema.runs)
+    .where(gte(schema.runs.startedAt, sevenDaysAgo));
+
+  const reliabilityRows = await db
+    .select({
       scenarioId: schema.runs.scenarioId,
       scenarioName: schema.scenarios.name,
-      status: schema.runs.status,
-      passed: schema.runs.passed,
-      failed: schema.runs.failed,
-      duration: schema.runs.duration,
-      startedAt: schema.runs.startedAt,
+      total: sql<number>`count(*)`,
+      passed: sql<number>`coalesce(sum(case when ${schema.runs.status} = 'completed' and ${schema.runs.failed} = 0 then 1 else 0 end), 0)`,
+      failed: sql<number>`coalesce(sum(case when ${schema.runs.status} = 'failed' or ${schema.runs.failed} > 0 then 1 else 0 end), 0)`,
+      avgMs: sql<number>`coalesce(avg(case when ${schema.runs.duration} > 0 then ${schema.runs.duration} else null end), 0)`,
     })
     .from(schema.runs)
     .leftJoin(schema.scenarios, eq(schema.runs.scenarioId, schema.scenarios.id))
     .where(gte(schema.runs.startedAt, sevenDaysAgo))
-    .orderBy(desc(schema.runs.startedAt))
-    .limit(200);
+    .groupBy(schema.runs.scenarioId, schema.scenarios.name)
+    .orderBy(desc(sql`count(*)`))
+    .limit(50);
 
   const [runningNow] = await db
     .select({ count: sql<number>`count(*)` })
@@ -35,50 +45,29 @@ export default async function MonitoringPage() {
     .from(schema.schedules)
     .where(eq(schema.schedules.enabled, true));
 
+  const [deliverySummary7d] = await db
+    .select({
+      sent: sql<number>`coalesce(sum(case when ${schema.notificationDeliveries.status} = 'sent' then 1 else 0 end), 0)`,
+      attempted: sql<number>`coalesce(sum(case when ${schema.notificationDeliveries.status} != 'skipped' then 1 else 0 end), 0)`,
+    })
+    .from(schema.notificationDeliveries)
+    .where(gte(schema.notificationDeliveries.deliveredAt, sevenDaysAgo));
+
   const recentDeliveries = await db
     .select()
     .from(schema.notificationDeliveries)
     .orderBy(desc(schema.notificationDeliveries.deliveredAt))
     .limit(20);
 
-  const total7d = recentRuns.length;
-  const passed7d = recentRuns.filter((r) => r.status === 'completed' && r.failed === 0).length;
+  const total7d = Number(summary7d?.total ?? 0);
+  const passed7d = Number(summary7d?.passed ?? 0);
   const passRate7d = total7d > 0 ? Math.round((passed7d / total7d) * 100) : 0;
-  const durations = recentRuns.map((r) => r.duration).filter((d): d is number => typeof d === 'number' && d > 0);
-  const avgDurationSec = durations.length > 0
-    ? (durations.reduce((a, b) => a + b, 0) / durations.length / 1000).toFixed(1)
-    : '-';
+  const avgDurationMs = Number(summary7d?.avgDurationMs ?? 0);
+  const avgDurationSec = avgDurationMs > 0 ? (avgDurationMs / 1000).toFixed(1) : '-';
 
-  const sentDeliveries = recentDeliveries.filter((d) => d.status === 'sent').length;
-  const attemptedDeliveries = recentDeliveries.filter((d) => d.status !== 'skipped').length;
+  const sentDeliveries = Number(deliverySummary7d?.sent ?? 0);
+  const attemptedDeliveries = Number(deliverySummary7d?.attempted ?? 0);
   const deliveryRate = attemptedDeliveries > 0 ? Math.round((sentDeliveries / attemptedDeliveries) * 100) : 100;
-
-  // Per-scenario reliability summary
-  const byScenario = new Map<
-    string,
-    { id: string; name: string; total: number; passed: number; failed: number; lastStatus: string; avgMs: number }
-  >();
-  for (const r of recentRuns) {
-    if (!r.scenarioId) continue;
-    const key = r.scenarioId;
-    const curr = byScenario.get(key) ?? {
-      id: r.scenarioId,
-      name: r.scenarioName || 'Unnamed Flow',
-      total: 0,
-      passed: 0,
-      failed: 0,
-      lastStatus: r.status,
-      avgMs: 0,
-    };
-    curr.total += 1;
-    if (r.status === 'completed' && r.failed === 0) curr.passed += 1;
-    else if (r.status === 'failed' || r.failed > 0) curr.failed += 1;
-    if (r.duration) {
-      curr.avgMs = Math.round((curr.avgMs * (curr.total - 1) + r.duration) / curr.total);
-    }
-    byScenario.set(key, curr);
-  }
-  const reliabilityList = Array.from(byScenario.values()).sort((a, b) => b.total - a.total);
 
   return (
     <div className="space-y-8">
@@ -86,7 +75,7 @@ export default async function MonitoringPage() {
         <div>
           <h1 className="text-2xl font-bold">Monitoring &amp; Reliability</h1>
           <p className="mt-1 text-sm text-gray-400">
-            Live platform health, 7-day scenario reliability, and multi-channel notification delivery analytics
+            Live platform health, full 7-day SQL scenario reliability, and multi-channel notification delivery analytics
           </p>
         </div>
         <span className="inline-flex items-center gap-2 rounded-full border border-emerald-800 bg-emerald-950/40 px-3 py-1 text-xs font-medium text-emerald-300">
@@ -110,7 +99,7 @@ export default async function MonitoringPage() {
         <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
           <div className="text-xs text-gray-400">Avg Run Duration</div>
           <div className="mt-1 text-2xl font-bold text-gray-100">{avgDurationSec === '-' ? '-' : `${avgDurationSec}s`}</div>
-          <div className="mt-0.5 text-[11px] text-gray-500">Last 7 days</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">All 7-day runs</div>
         </div>
         <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
           <div className="text-xs text-gray-400">Active Schedules</div>
@@ -118,7 +107,7 @@ export default async function MonitoringPage() {
           <div className="mt-0.5 text-[11px] text-gray-500">Automated cron jobs</div>
         </div>
         <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-4">
-          <div className="text-xs text-gray-400">Alert Delivery Rate</div>
+          <div className="text-xs text-gray-400">7-Day Alert Delivery</div>
           <div className="mt-1 text-2xl font-bold text-emerald-400">{deliveryRate}%</div>
           <div className="mt-0.5 text-[11px] text-gray-500">{sentDeliveries}/{attemptedDeliveries} sent</div>
         </div>
@@ -127,7 +116,7 @@ export default async function MonitoringPage() {
       {/* Per-Scenario Reliability */}
       <div className="space-y-3">
         <h2 className="text-lg font-semibold">Scenario Reliability (Last 7 Days)</h2>
-        {reliabilityList.length === 0 ? (
+        {reliabilityRows.filter((r) => r.scenarioId).length === 0 ? (
           <div className="rounded-lg border border-gray-800 bg-gray-900/40 p-6 text-center text-sm text-gray-400">
             No runs recorded in the last 7 days yet.
           </div>
@@ -143,35 +132,41 @@ export default async function MonitoringPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
-                {reliabilityList.map((sc) => {
-                  const pct = sc.total > 0 ? Math.round((sc.passed / sc.total) * 100) : 0;
-                  return (
-                    <tr key={sc.id} className="hover:bg-gray-900/30">
-                      <td className="px-4 py-3 font-medium">
-                        <Link href={`/scenarios/${sc.id}`} className="text-gray-100 hover:text-blue-400">
-                          {sc.name}
-                        </Link>
-                      </td>
-                      <td className="px-4 py-3 text-gray-400">
-                        <span className="text-green-400">{sc.passed}</span> / <span className="text-red-400">{sc.failed}</span> ({sc.total})
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <div className="h-2 w-28 overflow-hidden rounded-full bg-gray-800">
-                            <div
-                              className={`h-full rounded-full ${pct >= 90 ? 'bg-emerald-500' : pct >= 60 ? 'bg-amber-400' : 'bg-red-500'}`}
-                              style={{ width: `${pct}%` }}
-                            />
+                {reliabilityRows
+                  .filter((sc) => sc.scenarioId)
+                  .map((sc) => {
+                    const total = Number(sc.total);
+                    const passed = Number(sc.passed);
+                    const failed = Number(sc.failed);
+                    const avgMs = Number(sc.avgMs);
+                    const pct = total > 0 ? Math.round((passed / total) * 100) : 0;
+                    return (
+                      <tr key={sc.scenarioId!} className="hover:bg-gray-900/30">
+                        <td className="px-4 py-3 font-medium">
+                          <Link href={`/scenarios/${sc.scenarioId}`} className="text-gray-100 hover:text-blue-400">
+                            {sc.scenarioName || 'Unnamed Flow'}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3 text-gray-400">
+                          <span className="text-green-400">{passed}</span> / <span className="text-red-400">{failed}</span> ({total})
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-3">
+                            <div className="h-2 w-28 overflow-hidden rounded-full bg-gray-800">
+                              <div
+                                className={`h-full rounded-full ${pct >= 90 ? 'bg-emerald-500' : pct >= 60 ? 'bg-amber-400' : 'bg-red-500'}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="text-xs font-medium text-gray-300">{pct}%</span>
                           </div>
-                          <span className="text-xs font-medium text-gray-300">{pct}%</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-gray-400">
-                        {sc.avgMs ? `${(sc.avgMs / 1000).toFixed(1)}s` : '-'}
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                        <td className="px-4 py-3 text-gray-400">
+                          {avgMs > 0 ? `${(avgMs / 1000).toFixed(1)}s` : '-'}
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
@@ -228,7 +223,9 @@ export default async function MonitoringPage() {
                       </Link>
                     </td>
                     <td className="px-4 py-2.5 text-red-300">{d.error || '—'}</td>
-                    <td className="px-4 py-2.5 text-gray-400">{d.deliveredAt.toLocaleString()}</td>
+                    <td className="px-4 py-2.5 text-gray-400">
+                      <LocalTime iso={d.deliveredAt.toISOString()} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

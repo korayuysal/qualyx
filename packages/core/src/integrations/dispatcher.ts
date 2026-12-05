@@ -13,6 +13,7 @@ import { TeamsNotifier } from './teams.js';
 import { TelegramNotifier } from './telegram.js';
 import { EmailNotifier } from './email.js';
 import { SmsNotifier } from './sms.js';
+import { safeOutboundFetch } from '../url-guard.js';
 
 export type StoredIntegrationType = 'slack' | 'teams' | 'telegram' | 'email' | 'sms' | 'webhook';
 export type NotifyPolicy = 'failure' | 'always' | 'success';
@@ -32,6 +33,16 @@ export interface DispatchDeliveryOutcome {
   channelName: string;
   status: 'sent' | 'failed' | 'skipped';
   error?: string;
+}
+
+function parseBooleanFlag(val: unknown, fallback: boolean): boolean {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === 'true' || lower === '1') return true;
+    if (lower === 'false' || lower === '0') return false;
+  }
+  return fallback;
 }
 
 export function shouldTriggerPolicy(policy: NotifyPolicy, runResult: RunResult): boolean {
@@ -57,9 +68,9 @@ export async function dispatchStoredIntegration(
   runResult: RunResult,
   scenarioName: string,
   reportUrl?: string,
-  options?: { overridePolicy?: NotifyPolicy; forceSend?: boolean },
+  options?: { overridePolicy?: NotifyPolicy; forceSend?: boolean; ignoreEnabled?: boolean },
 ): Promise<DispatchDeliveryOutcome> {
-  if (!integration.enabled && !options?.forceSend) {
+  if (!integration.enabled && !options?.ignoreEnabled) {
     return {
       integrationId: integration.id,
       channelType: integration.type,
@@ -134,10 +145,11 @@ export async function dispatchStoredIntegration(
               .split(',')
               .map((s) => s.trim())
               .filter(Boolean);
+        const port = Number(integration.config.smtp_port ?? 587);
         const cfg: EmailConfig = {
           smtp_host: String(integration.config.smtp_host || ''),
-          smtp_port: Number(integration.config.smtp_port ?? 587),
-          smtp_secure: Boolean(integration.config.smtp_secure ?? Number(integration.config.smtp_port) === 465),
+          smtp_port: port,
+          smtp_secure: parseBooleanFlag(integration.config.smtp_secure, port === 465),
           smtp_user: String(integration.config.smtp_user || ''),
           smtp_pass: String(integration.config.smtp_pass || ''),
           from: String(integration.config.from || integration.config.smtp_user || ''),
@@ -199,14 +211,13 @@ export async function dispatchStoredIntegration(
           const sig = crypto.createHmac('sha256', cfg.secret).update(rawBody).digest('hex');
           headers['X-Qualyx-Signature'] = `sha256=${sig}`;
         }
-        const res = await fetch(cfg.url, {
+        const res = await safeOutboundFetch(cfg.url, {
           method: 'POST',
           headers,
           body: rawBody,
         });
         if (!res.ok) {
-          const errTxt = await res.text();
-          throw new Error(`Webhook failed: ${res.status} ${errTxt}`);
+          throw new Error(`Webhook failed: HTTP ${res.status}`);
         }
         break;
       }
@@ -238,12 +249,24 @@ export async function dispatchAllStoredIntegrations(
   runResult: RunResult,
   scenarioName: string,
   reportUrl?: string,
-  options?: { overridePolicy?: NotifyPolicy; forceSend?: boolean },
+  options?: {
+    overridePolicy?: NotifyPolicy;
+    overridePolicyForIds?: Set<string>;
+    forceSend?: boolean;
+    ignoreEnabled?: boolean;
+  },
 ): Promise<DispatchDeliveryOutcome[]> {
   return Promise.all(
-    integrations.map((integration) =>
-      dispatchStoredIntegration(integration, runResult, scenarioName, reportUrl, options),
-    ),
+    integrations.map((integration) => {
+      const shouldOverride =
+        options?.overridePolicy !== undefined &&
+        (!options.overridePolicyForIds || options.overridePolicyForIds.has(integration.id));
+      return dispatchStoredIntegration(integration, runResult, scenarioName, reportUrl, {
+        overridePolicy: shouldOverride ? options.overridePolicy : undefined,
+        forceSend: options?.forceSend,
+        ignoreEnabled: options?.ignoreEnabled,
+      });
+    }),
   );
 }
 
@@ -287,6 +310,6 @@ export async function sendTestIntegrationNotification(
     sampleRun,
     `Test Notification (${integration.name})`,
     reportUrl,
-    { forceSend: true },
+    { forceSend: true, ignoreEnabled: true },
   );
 }

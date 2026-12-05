@@ -1,20 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { getScreenshotsRoot } from '@/lib/api-auth';
+import { getScreenshotsRoot, verifyApiOrSession } from '@/lib/api-auth';
+import { isValidUuid } from '@/lib/http';
 
 export async function GET(
-  _request: Request,
-  context: { params: Promise<{ id: string; file: string }> },
+  request: Request,
+  { params }: { params: Promise<{ id: string; file: string }> },
 ) {
-  const { id, file } = await context.params;
-  const safeId = path.basename(id);
-  const safeFile = path.basename(file);
-  if (!/\.(png|jpg|jpeg|webp)$/i.test(safeFile)) {
-    return NextResponse.json({ error: 'Invalid screenshot file type' }, { status: 400 });
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const fullPath = path.join(getScreenshotsRoot(), safeId, safeFile);
+  const { id, file } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: 'Screenshot not found' }, { status: 404 });
+  }
+
+  const safeRunId = path.basename(id);
+  const safeFile = path.basename(file);
+  if (!/\.(png|jpg|jpeg|webp)$/i.test(safeFile)) {
+    return NextResponse.json({ error: 'Invalid image file' }, { status: 400 });
+  }
+
+  const fullPath = path.join(getScreenshotsRoot(), safeRunId, safeFile);
   if (!fs.existsSync(fullPath)) {
     return NextResponse.json({ error: 'Screenshot not found' }, { status: 404 });
   }
@@ -32,7 +42,8 @@ export async function GET(
     status: 200,
     headers: {
       'Content-Type': contentType,
-      'Cache-Control': 'public, max-age=300',
+      'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

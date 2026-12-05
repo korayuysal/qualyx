@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
 import { eq, desc } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
+import { isValidUuid } from '@/lib/http';
 import { ScenarioEditor } from './editor';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,7 @@ export default async function ScenarioDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  if (!isValidUuid(id)) notFound();
 
   const [scenario] = await db
     .select()

@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
 import Link from 'next/link';
+import { LocalTime } from '@/components/local-time';
 
 export const dynamic = 'force-dynamic';
 
@@ -108,7 +109,9 @@ export default async function RunsPage() {
                       {run.duration ? `${(run.duration / 1000).toFixed(1)}s` : '-'}
                     </td>
                     <td className="px-4 py-3 text-gray-400 capitalize">{run.triggeredBy}</td>
-                    <td className="px-4 py-3 text-gray-400">{run.startedAt.toLocaleString()}</td>
+                    <td className="px-4 py-3 text-gray-400">
+                      <LocalTime iso={run.startedAt.toISOString()} />
+                    </td>
                     <td className="px-4 py-3 text-right">
                       <a
                         href={`/api/runs/${run.id}/report?format=html`}

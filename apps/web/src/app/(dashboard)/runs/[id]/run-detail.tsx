@@ -3,11 +3,13 @@
 import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { LocalTime } from '@/components/local-time';
 
 interface RunData {
   id: string;
   scenarioId: string | null;
   status: string;
+  executionError?: string | null;
   totalTests: number;
   passed: number;
   failed: number;
@@ -139,6 +141,23 @@ export function RunDetail({
   const [sendingNotify, setSendingNotify] = useState(false);
   const [notifyBanner, setNotifyBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const delayedRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sync deliveries when router.refresh() brings updated server props after run completion
+  useEffect(() => {
+    setDeliveries(initialDeliveries);
+  }, [initialDeliveries]);
+
+  useEffect(() => {
+    setRun(initialRun);
+  }, [initialRun]);
+
+  // Clear pending delayed refresh only on unmount (not when run.status changes)
+  useEffect(() => {
+    return () => {
+      if (delayedRefreshRef.current) clearTimeout(delayedRefreshRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (run.status !== 'running') return;
@@ -164,6 +183,8 @@ export function RunDetail({
       setRun((prev) => ({ ...prev, status: data.status }));
       es.close();
       router.refresh();
+      if (delayedRefreshRef.current) clearTimeout(delayedRefreshRef.current);
+      delayedRefreshRef.current = setTimeout(() => router.refresh(), 2000);
     });
 
     es.addEventListener('error', () => {
@@ -251,7 +272,7 @@ export function RunDetail({
             </span>
           </div>
           <p className="mt-1 text-sm text-gray-400">
-            Started {new Date(run.startedAt).toLocaleString()}
+            Started <LocalTime iso={run.startedAt} />
             {' · '}
             <span className="capitalize">{run.triggeredBy}</span>
             {scenarioUrl && (
@@ -321,6 +342,14 @@ export function RunDetail({
               style={{ width: `${progressPercent}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {/* Execution error banner if run failed before individual checks */}
+      {run.executionError && (
+        <div className="rounded-lg border border-red-800 bg-red-950/40 p-4">
+          <div className="text-xs font-semibold uppercase text-red-300">Execution Error</div>
+          <pre className="mt-1 whitespace-pre-wrap text-xs text-red-200">{run.executionError}</pre>
         </div>
       )}
 
@@ -526,7 +555,9 @@ export function RunDetail({
                   >
                     {d.status.toUpperCase()}
                   </span>
-                  <span className="text-gray-500">{new Date(d.deliveredAt).toLocaleString()}</span>
+                  <span className="text-gray-500">
+                    <LocalTime iso={d.deliveredAt} />
+                  </span>
                 </div>
               </div>
             ))}

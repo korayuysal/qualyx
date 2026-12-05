@@ -1,4 +1,5 @@
 import type { TestResult, JiraConfig, QualyxConfig, RunResult } from '../types/index.js';
+import { safeOutboundFetch } from '../url-guard.js';
 
 interface JiraIssue {
   id: string;
@@ -85,7 +86,7 @@ export class JiraIntegration {
     url.searchParams.set('maxResults', '1');
     url.searchParams.set('fields', 'summary,status');
 
-    const response = await fetch(url.toString(), {
+    const response = await safeOutboundFetch(url.toString(), {
       method: 'GET',
       headers: {
         'Authorization': this.authHeader,
@@ -94,8 +95,7 @@ export class JiraIntegration {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Jira search failed: ${response.status} ${errorText}`);
+      throw new Error(`Jira search failed: HTTP ${response.status}`);
     }
 
     const result = (await response.json()) as JiraSearchResult;
@@ -136,7 +136,7 @@ export class JiraIntegration {
 
     const url = new URL('/rest/api/3/issue', this.config.base_url);
 
-    const response = await fetch(url.toString(), {
+    const response = await safeOutboundFetch(url.toString(), {
       method: 'POST',
       headers: {
         'Authorization': this.authHeader,
@@ -147,8 +147,7 @@ export class JiraIntegration {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Jira issue creation failed: ${response.status} ${errorText}`);
+      throw new Error(`Jira issue creation failed: HTTP ${response.status}`);
     }
 
     return (await response.json()) as JiraIssue;
@@ -164,7 +163,7 @@ export class JiraIntegration {
 
     const url = new URL(`/rest/api/3/issue/${issueKey}/comment`, this.config.base_url);
 
-    const response = await fetch(url.toString(), {
+    const response = await safeOutboundFetch(url.toString(), {
       method: 'POST',
       headers: {
         'Authorization': this.authHeader,
@@ -175,8 +174,7 @@ export class JiraIntegration {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Jira comment failed: ${response.status} ${errorText}`);
+      throw new Error(`Jira comment failed: HTTP ${response.status}`);
     }
   }
 

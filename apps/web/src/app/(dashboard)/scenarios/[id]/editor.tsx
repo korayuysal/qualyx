@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { LocalTime } from '@/components/local-time';
 
 interface Scenario {
   id: string;
@@ -158,7 +159,7 @@ export function ScenarioEditor({
             </span>
           </div>
           <p className="mt-1 text-sm text-gray-400">
-            Last updated {new Date(scenario.updatedAt).toLocaleString()}
+            Last updated <LocalTime iso={scenario.updatedAt} />
           </p>
         </div>
         <div className="flex gap-2">
@@ -391,7 +392,7 @@ export function ScenarioEditor({
                     <div className="mt-1 font-mono text-gray-500">{s.cronExpression}</div>
                     {s.nextRunAt && (
                       <div className="mt-0.5 text-gray-400">
-                        Next: {new Date(s.nextRunAt).toLocaleString()}
+                        Next: <LocalTime iso={s.nextRunAt} />
                       </div>
                     )}
                   </div>
@@ -430,7 +431,7 @@ export function ScenarioEditor({
                       {run.passed}/{run.totalTests} passed
                     </div>
                     <div className="mt-0.5 text-xs text-gray-500">
-                      {new Date(run.startedAt).toLocaleString()}
+                      <LocalTime iso={run.startedAt} />
                     </div>
                   </Link>
                 ))}

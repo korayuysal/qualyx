@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
 import { desc, eq, sql } from 'drizzle-orm';
 import Link from 'next/link';
+import { LocalTime } from '@/components/local-time';
 
 export const dynamic = 'force-dynamic';
 
@@ -142,7 +143,7 @@ export default async function DashboardPage() {
                       {run.duration ? `${(run.duration / 1000).toFixed(1)}s` : '-'}
                     </td>
                     <td className="px-4 py-3 text-gray-400">
-                      {run.startedAt.toLocaleString()}
+                      <LocalTime iso={run.startedAt.toISOString()} />
                     </td>
                   </tr>
                 ))}

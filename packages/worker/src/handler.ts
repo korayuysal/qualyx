@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type PgBoss from 'pg-boss';
-import { eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import {
   Executor,
   parseConfigFromYaml,
@@ -12,68 +13,130 @@ import {
   sendAllNotifications,
   decryptSecret,
   dispatchAllStoredIntegrations,
+  safeOutboundFetch,
   type StoredIntegrationRecord,
   type RunResult,
 } from '@qualyx/core';
 import type { RunScenarioJob } from './queue.js';
 
-export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Promise<void> {
-  for (const job of jobs) {
-    await processJob(job);
-  }
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_REGEX.test(value);
 }
 
 /**
- * Persist a screenshot (either a file path on disk or a base64 string) into runScreenshotDir.
- * Returns the stored basename (safe for URL delivery) or null if nothing could be saved.
+ * Verify decoded bytes match PNG, JPEG, or WebP file signatures (magic bytes).
  */
-function persistScreenshot(
+export function detectImageExtension(buf: Buffer): 'png' | 'jpg' | 'webp' | null {
+  if (buf.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'png';
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'jpg';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'webp';
+  }
+  return null;
+}
+
+function isPathInsideDir(candidatePath: string, allowedDir: string): boolean {
+  const resolvedCandidate = path.resolve(candidatePath);
+  const resolvedAllowed = path.resolve(allowedDir);
+  const rel = path.relative(resolvedAllowed, resolvedCandidate);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/**
+ * Persist a screenshot (either a file path strictly inside os.tmpdir()/runScreenshotDir
+ * or a valid PNG/JPEG/WebP base64 payload) into runScreenshotDir.
+ */
+export function persistScreenshot(
   rawScreenshot: string | undefined,
   runScreenshotDir: string,
   ruleId: string,
+  allowedDirs: string[] = [os.tmpdir(), runScreenshotDir],
 ): string | null {
   if (!rawScreenshot || !rawScreenshot.trim()) return null;
   const trimmed = rawScreenshot.trim();
 
-  // Case 1: existing file on disk
+  // Case 1: existing file strictly inside allowed temporary / screenshot directories
   if (trimmed.length < 512 && !trimmed.startsWith('data:image/') && fs.existsSync(trimmed)) {
     try {
-      const destName = path.basename(trimmed);
-      const destPath = path.join(runScreenshotDir, destName);
-      if (path.resolve(trimmed) !== path.resolve(destPath)) {
-        fs.copyFileSync(trimmed, destPath);
+      const realSource = fs.realpathSync(trimmed);
+      const allowed = allowedDirs.some((dir) => {
+        try {
+          return isPathInsideDir(realSource, fs.realpathSync(dir));
+        } catch {
+          return isPathInsideDir(realSource, dir);
+        }
+      });
+      if (!allowed) return null;
+
+      const fileBuf = fs.readFileSync(realSource);
+      const detectedExt = detectImageExtension(fileBuf);
+      if (!detectedExt) return null;
+
+      const destName = path.basename(realSource);
+      const safeName = /\.(png|jpg|jpeg|webp)$/i.test(destName)
+        ? destName
+        : `${ruleId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'shot'}-${Date.now()}.${detectedExt}`;
+      const destPath = path.join(runScreenshotDir, safeName);
+      if (path.resolve(realSource) !== path.resolve(destPath)) {
+        fs.copyFileSync(realSource, destPath);
       }
+      return safeName;
+    } catch {
+      return null;
+    }
+  }
+
+  // Case 2: base64 data URI or raw base64 image string verified by image magic bytes
+  let b64 = trimmed;
+  const dataUriMatch = trimmed.match(/^data:image\/(?:png|jpeg|jpg|webp);base64,(.+)$/i);
+  if (dataUriMatch) {
+    b64 = dataUriMatch[1];
+  }
+
+  if (b64.length >= 32 && /^[A-Za-z0-9+/=\s]+$/.test(b64.slice(0, 256))) {
+    try {
+      const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
+      const detectedExt = detectImageExtension(buf);
+      if (!detectedExt) return null;
+
+      const safeRule = ruleId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'shot';
+      const destName = `${safeRule}-${Date.now()}.${detectedExt}`;
+      fs.writeFileSync(path.join(runScreenshotDir, destName), buf);
       return destName;
     } catch {
       return null;
     }
   }
 
-  // Case 2: base64 data URI or raw base64 image string
-  let ext = 'png';
-  let b64 = trimmed;
-  const dataUriMatch = trimmed.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
-  if (dataUriMatch) {
-    ext = dataUriMatch[1].toLowerCase() === 'jpeg' ? 'jpg' : dataUriMatch[1].toLowerCase();
-    b64 = dataUriMatch[2];
-  }
-
-  // Validate plausible base64 image payload
-  if (b64.length >= 64 && /^[A-Za-z0-9+/=\s]+$/.test(b64.slice(0, 256))) {
-    try {
-      const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
-      if (buf.length >= 32) {
-        const safeRule = ruleId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'shot';
-        const destName = `${safeRule}-${Date.now()}.${ext}`;
-        fs.writeFileSync(path.join(runScreenshotDir, destName), buf);
-        return destName;
-      }
-    } catch {
-      return null;
-    }
-  }
-
   return null;
+}
+
+export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Promise<void> {
+  for (const job of jobs) {
+    await processJob(job);
+  }
 }
 
 async function dispatchCallbackWebhook(params: {
@@ -95,15 +158,14 @@ async function dispatchCallbackWebhook(params: {
     headers['X-Qualyx-Signature'] = `sha256=${sig}`;
   }
   try {
-    const res = await fetch(params.callbackUrl, {
+    const res = await safeOutboundFetch(params.callbackUrl, {
       method: 'POST',
       headers,
       body: rawBody,
-      signal: AbortSignal.timeout(10000),
     });
-    console.log(`[webhook] POST ${params.callbackUrl} -> HTTP ${res.status}`);
+    console.log(`[webhook] POST callback -> HTTP ${res.status}`);
   } catch (err) {
-    console.warn(`[webhook] Callback to ${params.callbackUrl} failed:`, err);
+    console.warn(`[webhook] Callback dispatch failed:`, err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -112,28 +174,36 @@ async function dispatchDbIntegrations(params: {
   scenarioName: string;
   runResult: RunResult;
   reportUrl?: string;
-  channelIds: string[];
+  explicitChannelIds: string[];
   scenarioNotifyOn?: 'failure' | 'always' | 'success';
 }): Promise<void> {
   const db = getDb();
+  const validExplicitIds = params.explicitChannelIds.filter(isValidUuid);
 
-  // Load explicitly bound integrations + all enabled default integrations
-  const whereClause =
-    params.channelIds.length > 0
-      ? or(
-          inArray(schema.integrations.id, params.channelIds),
-          eq(schema.integrations.isDefault, true),
-        )
-      : eq(schema.integrations.isDefault, true);
+  // Explicit selection takes precedence; default channels are used only when scenario/schedule didn't bind specific channels
+  const rows =
+    validExplicitIds.length > 0
+      ? await db
+          .select()
+          .from(schema.integrations)
+          .where(and(eq(schema.integrations.enabled, true), inArray(schema.integrations.id, validExplicitIds)))
+      : await db
+          .select()
+          .from(schema.integrations)
+          .where(and(eq(schema.integrations.enabled, true), eq(schema.integrations.isDefault, true)));
 
-  const rows = await db.select().from(schema.integrations).where(whereClause);
   if (rows.length === 0) return;
 
   const records: StoredIntegrationRecord[] = [];
   for (const row of rows) {
-    if (!row.enabled) continue;
     try {
-      const decrypted = decryptSecret(row.configEncrypted);
+      let decrypted: string;
+      try {
+        decrypted = decryptSecret(row.configEncrypted, undefined, `${row.id}:${row.type}`);
+      } catch {
+        // Fallback for rows encrypted without AAD
+        decrypted = decryptSecret(row.configEncrypted);
+      }
       const parsed = JSON.parse(decrypted) as Record<string, unknown>;
       records.push({
         id: row.id,
@@ -159,12 +229,15 @@ async function dispatchDbIntegrations(params: {
 
   if (records.length === 0) return;
 
+  const explicitSet = new Set(validExplicitIds);
   const outcomes = await dispatchAllStoredIntegrations(
     records,
     params.runResult,
     params.scenarioName,
     params.reportUrl,
-    params.channelIds.length > 0 ? { overridePolicy: params.scenarioNotifyOn } : undefined,
+    validExplicitIds.length > 0
+      ? { overridePolicy: params.scenarioNotifyOn, overridePolicyForIds: explicitSet }
+      : undefined,
   );
 
   for (const o of outcomes) {
@@ -182,6 +255,14 @@ async function dispatchDbIntegrations(params: {
       console.warn(`[job:${params.runId}] integration ${o.channelType} (${o.channelName}) failed: ${o.error}`);
     }
   }
+}
+
+function collectRunScreenshots(runScreenshotDir: string, runId: string, baseUrl: string): string[] {
+  if (!fs.existsSync(runScreenshotDir)) return [];
+  return fs
+    .readdirSync(runScreenshotDir)
+    .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
+    .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
 }
 
 async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
@@ -231,7 +312,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       ...(Array.isArray(scenario.notificationChannelIds) ? scenario.notificationChannelIds : []),
       ...(Array.isArray(notificationChannelIds) ? notificationChannelIds : []),
     ]),
-  );
+  ).filter(isValidUuid);
 
   let config;
   try {
@@ -336,61 +417,156 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
   const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
   const reportUrl = baseUrl ? `${baseUrl}/runs/${runId}` : undefined;
 
+  // Phase 1: Execute tests (ONLY execution errors mark the run failed)
+  let runResult: RunResult;
   try {
-    const runResult = await executor.run();
+    runResult = await executor.run();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    const [currentRun] = await db
+      .select({ status: schema.runs.status })
+      .from(schema.runs)
+      .where(eq(schema.runs.id, runId))
+      .limit(1);
 
-    await db
-      .update(schema.runs)
-      .set({
-        status: runResult.failed > 0 ? 'failed' : 'completed',
-        completedAt: new Date(),
-        duration: runResult.duration,
-        totalTests: runResult.totalTests,
-        passed: runResult.passed,
-        failed: runResult.failed,
-        skipped: runResult.skipped,
-        resultJson: runResult,
-      })
-      .where(eq(schema.runs.id, runId));
+    const isCancelled = currentRun?.status === 'cancelled';
+    if (!isCancelled) {
+      await db
+        .update(schema.runs)
+        .set({
+          status: 'failed',
+          completedAt: new Date(),
+          duration: 0,
+          resultJson: { error: message },
+        })
+        .where(eq(schema.runs.id, runId));
 
-    console.log(`[job:${runId}] Run complete: ${runResult.passed}/${runResult.totalTests} passed`);
+      const nowIso = new Date().toISOString();
+      const crashedResult: RunResult = {
+        runId,
+        startedAt: nowIso,
+        completedAt: nowIso,
+        duration: 0,
+        totalTests: Math.max(totalTests, 1),
+        passed: passedCount,
+        failed: Math.max(failedCount, 1),
+        skipped: skippedCount,
+        environment: 'default',
+        results: [
+          {
+            ruleId: scenarioId,
+            ruleName: scenario.name,
+            appName: scenario.name,
+            status: 'failed',
+            severity: scenario.severity || 'high',
+            startedAt: nowIso,
+            completedAt: nowIso,
+            duration: 0,
+            steps: [],
+            validations: [],
+            error: message,
+            retryCount: 0,
+          },
+        ],
+      };
 
-    // 1) YAML-configured notifications (if any)
+      await dispatchDbIntegrations({
+        runId,
+        scenarioName: scenario.name,
+        runResult: crashedResult,
+        reportUrl,
+        explicitChannelIds: effectiveChannelIds,
+        scenarioNotifyOn: scenario.notifyOn,
+      }).catch((e) => console.warn(`[job:${runId}] Failure notification error:`, e));
+    }
+
+    console.error(`[job:${runId}] Run failed:`, message);
+
+    await dispatchCallbackWebhook({
+      callbackUrl,
+      callbackSecret,
+      payload: {
+        run_id: runId,
+        scenario_id: scenarioId,
+        external_ref: externalRef ?? null,
+        status: isCancelled ? 'cancelled' : 'failed',
+        passed: passedCount,
+        failed: failedCount,
+        skipped: skippedCount,
+        total_tests: totalTests,
+        duration_ms: 0,
+        error: message,
+        report_url: reportUrl ?? null,
+        screenshots: collectRunScreenshots(runScreenshotDir, runId, baseUrl),
+        findings: [],
+      },
+    });
+    return;
+  }
+
+  // Phase 2: Persist final run outcome with retry before post-run notifications
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await db
+        .update(schema.runs)
+        .set({
+          status: runResult.failed > 0 ? 'failed' : 'completed',
+          completedAt: new Date(),
+          duration: runResult.duration,
+          totalTests: runResult.totalTests,
+          passed: runResult.passed,
+          failed: runResult.failed,
+          skipped: runResult.skipped,
+          resultJson: runResult,
+        })
+        .where(eq(schema.runs.id, runId));
+      break;
+    } catch (persistErr) {
+      console.warn(`[job:${runId}] Failed to persist final status (attempt ${attempt}/3):`, persistErr);
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, attempt * 1000));
+      }
+    }
+  }
+
+  console.log(`[job:${runId}] Run complete: ${runResult.passed}/${runResult.totalTests} passed`);
+
+  // Phase 3: Post-run notifications & callbacks (isolated — never flip completed run status)
+  try {
     const outcomes = await sendAllNotifications(runResult, config, reportUrl);
     for (const o of outcomes) {
+      const skipped = o.ok && 'skipped' in o && o.skipped === true;
       await db.insert(schema.notificationDeliveries).values({
         runId,
         integrationId: null,
         channelType: o.channel,
         channelName: `YAML (${o.channel})`,
-        status: o.ok ? 'sent' : 'failed',
+        status: o.ok ? (skipped ? 'skipped' : 'sent') : 'failed',
         error: o.ok ? null : o.error,
       });
-      if (o.ok) {
-        console.log(`[job:${runId}] notification ${o.channel}: ok`);
-      } else {
-        console.warn(`[job:${runId}] notification ${o.channel} failed: ${o.error}`);
+      if (!o.ok) {
+        console.warn(`[job:${runId}] YAML notification ${o.channel} failed: ${o.error}`);
       }
     }
+  } catch (err) {
+    console.warn(`[job:${runId}] YAML notification dispatch error:`, err);
+  }
 
-    // 2) Stored DB Integrations (Slack, Teams, Telegram, Email, SMS, Webhook)
+  try {
     await dispatchDbIntegrations({
       runId,
       scenarioName: scenario.name,
       runResult,
       reportUrl,
-      channelIds: effectiveChannelIds,
+      explicitChannelIds: effectiveChannelIds,
       scenarioNotifyOn: scenario.notifyOn,
     });
+  } catch (err) {
+    console.warn(`[job:${runId}] DB integration dispatch error:`, err);
+  }
 
-    // 3) Collect saved screenshots & dispatch signed callback webhook
-    let screenshots: string[] = [];
-    if (fs.existsSync(runScreenshotDir)) {
-      screenshots = fs
-        .readdirSync(runScreenshotDir)
-        .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
-        .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
-    }
+  try {
+    const screenshots = collectRunScreenshots(runScreenshotDir, runId, baseUrl);
     const findings = await db
       .select()
       .from(schema.testResults)
@@ -421,93 +597,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         })),
       },
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
-
-    const [currentRun] = await db
-      .select({ status: schema.runs.status })
-      .from(schema.runs)
-      .where(eq(schema.runs.id, runId))
-      .limit(1);
-
-    const isCancelled = currentRun?.status === 'cancelled';
-    if (!isCancelled) {
-      await db
-        .update(schema.runs)
-        .set({
-          status: 'failed',
-          completedAt: new Date(),
-          duration: 0,
-          resultJson: { error: message },
-        })
-        .where(eq(schema.runs.id, runId));
-
-      // Notify configured DB channels about the execution crash too
-      const nowIso = new Date().toISOString();
-      const crashedResult: RunResult = {
-        runId,
-        startedAt: nowIso,
-        completedAt: nowIso,
-        duration: 0,
-        totalTests: Math.max(totalTests, 1),
-        passed: passedCount,
-        failed: Math.max(failedCount, 1),
-        skipped: skippedCount,
-        environment: 'default',
-        results: [
-          {
-            ruleId: scenarioId,
-            ruleName: scenario.name,
-            appName: scenario.name,
-            status: 'failed',
-            severity: scenario.severity || 'high',
-            startedAt: nowIso,
-            completedAt: nowIso,
-            duration: 0,
-            steps: [],
-            validations: [],
-            error: message,
-            retryCount: 0,
-          },
-        ],
-      };
-      await dispatchDbIntegrations({
-        runId,
-        scenarioName: scenario.name,
-        runResult: crashedResult,
-        reportUrl,
-        channelIds: effectiveChannelIds,
-        scenarioNotifyOn: scenario.notifyOn,
-      }).catch((e) => console.warn(`[job:${runId}] Failure notification error:`, e));
-    }
-
-    console.error(`[job:${runId}] Run failed:`, message);
-
-    let screenshots: string[] = [];
-    if (fs.existsSync(runScreenshotDir)) {
-      screenshots = fs
-        .readdirSync(runScreenshotDir)
-        .filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f))
-        .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
-    }
-    await dispatchCallbackWebhook({
-      callbackUrl,
-      callbackSecret,
-      payload: {
-        run_id: runId,
-        scenario_id: scenarioId,
-        external_ref: externalRef ?? null,
-        status: isCancelled ? 'cancelled' : 'failed',
-        passed: passedCount,
-        failed: failedCount,
-        skipped: skippedCount,
-        total_tests: totalTests,
-        duration_ms: 0,
-        error: message,
-        report_url: reportUrl ?? null,
-        screenshots,
-        findings: [],
-      },
-    });
+  } catch (err) {
+    console.warn(`[job:${runId}] Post-run callback error:`, err);
   }
 }

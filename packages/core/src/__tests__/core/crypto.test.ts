@@ -13,11 +13,16 @@ describe('Integration Credential Encryption & Masking', () => {
     const c1 = encryptSecret(payload, secretKey);
     const c2 = encryptSecret(payload, secretKey);
 
-    expect(c1).toMatch(/^v1:/);
+    expect(c1).toMatch(/^v2:/);
     expect(c1).not.toBe(c2);
     expect(c1).not.toContain('SUPER-SECRET');
     expect(decryptSecret(c1, secretKey)).toBe(payload);
     expect(decryptSecret(c2, secretKey)).toBe(payload);
+
+    // AAD binding rejects swapped row context
+    const bound = encryptSecret(payload, secretKey, 'row-1:telegram');
+    expect(decryptSecret(bound, secretKey, 'row-1:telegram')).toBe(payload);
+    expect(() => decryptSecret(bound, secretKey, 'row-2:telegram')).toThrow();
   });
 
   it('rejects tampered ciphertexts and wrong keys', () => {
