@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TestDataSet } from '../test-data.js';
 
 export const HttpUrlSchema = z
   .string()
@@ -55,6 +56,7 @@ export const RuleSchema = z.object({
   test_data: z.record(z.unknown()).optional(),
   schedule: z.string().optional(), // Cron expression for scheduling
   skip_setup: z.boolean().optional(), // Skip setup block for this rule
+  generate_test_data: z.boolean().optional(), // Fake customer/traveler data for checkout and booking steps
 });
 
 export const AuthSchema = z.object({
@@ -77,6 +79,9 @@ export const AppSchema = z.object({
   auth: AuthSchema.optional(),
   screenshots: ScreenshotsConfigSchema.optional(),
   setup: z.array(z.string()).optional(), // Setup steps to run before rules
+  // Only true when the site's payment provider runs in test/sandbox mode: then the agent may submit
+  // payments with published test cards. Otherwise it stops before the final pay button.
+  payment_test_mode: z.boolean().optional(),
   rules: z.array(RuleSchema).min(1),
 });
 
@@ -285,6 +290,7 @@ export interface TestResult {
   screenshot?: string;
   retryCount: number;
   metrics?: PerformanceMetrics; // Aggregated performance metrics for the test
+  testData?: TestDataSet; // The generated data the agent was given, to reproduce a failure
 }
 
 export interface RunResult {
@@ -344,6 +350,7 @@ export interface PromptContext {
   };
   collectMetrics?: boolean;
   mailosaur?: MailosaurIntegrationConfig;
+  testData?: TestDataSet;
 }
 
 // ============================================================

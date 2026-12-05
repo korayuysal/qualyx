@@ -14,8 +14,12 @@ import { TelegramNotifier } from './telegram.js';
 import { EmailNotifier } from './email.js';
 import { SmsNotifier } from './sms.js';
 import { safeOutboundFetch } from '../url-guard.js';
+import { checkMailosaurServer } from './mailosaur.js';
 
-export type StoredIntegrationType = 'slack' | 'teams' | 'telegram' | 'email' | 'sms' | 'webhook';
+export type StoredIntegrationType = 'slack' | 'teams' | 'telegram' | 'email' | 'sms' | 'webhook' | 'mailosaur';
+
+/** Integrations that are test tools, not places to send run reports. */
+export const NON_NOTIFICATION_INTEGRATION_TYPES: ReadonlySet<StoredIntegrationType> = new Set(['mailosaur']);
 export type NotifyPolicy = 'failure' | 'always' | 'success';
 
 export interface StoredIntegrationRecord {
@@ -70,7 +74,7 @@ export async function dispatchStoredIntegration(
   reportUrl?: string,
   options?: { overridePolicy?: NotifyPolicy; forceSend?: boolean; ignoreEnabled?: boolean },
 ): Promise<DispatchDeliveryOutcome> {
-  if (!integration.enabled && !options?.ignoreEnabled) {
+  if (NON_NOTIFICATION_INTEGRATION_TYPES.has(integration.type) || (!integration.enabled && !options?.ignoreEnabled)) {
     return {
       integrationId: integration.id,
       channelType: integration.type,
@@ -280,6 +284,18 @@ export async function sendTestIntegrationNotification(
   integration: StoredIntegrationRecord,
   reportUrl?: string,
 ): Promise<DispatchDeliveryOutcome> {
+  if (integration.type === 'mailosaur') {
+    const base = { integrationId: integration.id, channelType: integration.type, channelName: integration.name };
+    try {
+      await checkMailosaurServer({
+        api_key: String(integration.config.api_key || ''),
+        server_id: String(integration.config.server_id || ''),
+      });
+      return { ...base, status: 'sent' };
+    } catch (err) {
+      return { ...base, status: 'failed', error: err instanceof Error ? err.message : 'Mailosaur check failed' };
+    }
+  }
   const now = new Date().toISOString();
   const sampleRun: RunResult = {
     runId: 'test-ping-' + crypto.randomUUID().slice(0, 8),

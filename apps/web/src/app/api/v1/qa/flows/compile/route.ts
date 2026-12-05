@@ -36,7 +36,8 @@ export async function POST(request: Request) {
   });
 
   const allIntegrations = await db.select().from(schema.integrations);
-  const enabledIntegrations = allIntegrations.filter((i) => i.enabled);
+  // Mailosaur is a test inbox, not a channel that receives reports.
+  const enabledIntegrations = allIntegrations.filter((i) => i.enabled && i.type !== 'mailosaur');
   const matchedIds = new Set<string>();
 
   for (const chType of flow.notificationChannels) {

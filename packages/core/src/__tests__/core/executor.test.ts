@@ -176,4 +176,33 @@ describe('Executor', () => {
       expect(onTestStart).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('generated test data', () => {
+    const shopConfig = (generate: boolean, withMailosaur: boolean): QualyxConfig => ({
+      organization: { name: 'Shop' },
+      apps: [
+        {
+          name: 'shop',
+          url: 'https://shop.example.com',
+          locale: 'cs',
+          rules: [{ id: 'checkout', name: 'Checkout', severity: 'high', steps: ['Buy'], generate_test_data: generate }],
+        },
+      ],
+      ...(withMailosaur ? { integrations: { mailosaur: { api_key: 'k', server_id: 'abcd1234' } } } : {}),
+    });
+
+    it('gives the test generated data and records it on the result', async () => {
+      const result = await new Executor(shopConfig(true, true), { dryRun: true }).run();
+      const testData = result.results[0].testData;
+
+      expect(testData?.locale).toBe('cs');
+      expect(testData?.seed).toBe(`${result.runId}:checkout`);
+      expect(testData?.customer.email).toMatch(/@abcd1234\.mailosaur\.net$/);
+    });
+
+    it('gives no data when the rule does not ask for it', async () => {
+      const result = await new Executor(shopConfig(false, true), { dryRun: true }).run();
+      expect(result.results[0].testData).toBeUndefined();
+    });
+  });
 });

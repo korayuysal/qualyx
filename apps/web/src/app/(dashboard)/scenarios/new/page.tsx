@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { TestDataSettings } from '../test-data-settings';
 
 interface IntegrationOption {
   id: string;
@@ -22,6 +23,7 @@ interface CompiledPlan {
   schedule: { cronExpression: string; humanLabel: string } | null;
   notificationChannels: string[];
   notifyOn: 'failure' | 'always' | 'success';
+  testDataEnabled: boolean;
   summary: string;
 }
 
@@ -93,6 +95,8 @@ export default function NewScenarioPage() {
   const [integrations, setIntegrations] = useState<IntegrationOption[]>([]);
   const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>([]);
   const [notifyOn, setNotifyOn] = useState<'failure' | 'always' | 'success'>('failure');
+  const [testDataEnabled, setTestDataEnabled] = useState(false);
+  const [paymentTestMode, setPaymentTestMode] = useState(false);
 
   // Advanced YAML fallback
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -103,7 +107,8 @@ export default function NewScenarioPage() {
   useEffect(() => {
     fetch('/api/integrations')
       .then((r) => (r.ok ? r.json() : []))
-      .then((list: IntegrationOption[]) => {
+      .then((all: IntegrationOption[]) => {
+        const list = all.filter((i) => i.type !== 'mailosaur'); // a test inbox, not a report channel
         setIntegrations(list);
         setSelectedChannelIds(list.filter((i) => i.enabled && i.isDefault).map((i) => i.id));
       })
@@ -145,6 +150,7 @@ export default function NewScenarioPage() {
       setSteps(f.steps);
       setValidations(f.validations);
       setNotifyOn(f.notifyOn);
+      setTestDataEnabled(f.testDataEnabled);
       if (f.schedule) {
         setEnableSchedule(true);
         setScheduleCron(f.schedule.cronExpression);
@@ -230,6 +236,8 @@ export default function NewScenarioPage() {
         human_schedule: enableSchedule && humanSchedule ? humanSchedule : undefined,
         notification_channel_ids: selectedChannelIds,
         notify_on: notifyOn,
+        test_data: testDataEnabled,
+        payment_test_mode: paymentTestMode,
         run_now: runNow,
       }),
     });
@@ -511,6 +519,13 @@ export default function NewScenarioPage() {
                 </div>
               )}
             </div>
+
+            <TestDataSettings
+              testDataEnabled={testDataEnabled}
+              onTestDataChange={setTestDataEnabled}
+              paymentTestMode={paymentTestMode}
+              onPaymentTestModeChange={setPaymentTestMode}
+            />
 
             {/* Notification Channels Section */}
             <div className="rounded-lg border border-gray-800 bg-gray-950/60 p-4 space-y-3">

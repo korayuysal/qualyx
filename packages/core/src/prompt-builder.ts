@@ -101,6 +101,8 @@ export function buildPrompt(context: PromptContext): string {
     previousAttempt: context.previousAttempt,
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
+    testData: context.testData,
+    paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: true })
       : undefined,
@@ -127,6 +129,8 @@ export function buildExecutionPrompt(context: PromptContext): string {
     previousAttempt: context.previousAttempt,
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
+    testData: context.testData,
+    paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: false })
       : undefined,

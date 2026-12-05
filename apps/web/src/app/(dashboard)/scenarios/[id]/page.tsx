@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { eq, desc } from 'drizzle-orm';
+import { desc, eq, ne } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { isValidUuid } from '@/lib/http';
 import { ScenarioEditor } from './editor';
@@ -37,7 +37,8 @@ export default async function ScenarioDetailPage({
       name: schema.integrations.name,
       enabled: schema.integrations.enabled,
     })
-    .from(schema.integrations);
+    .from(schema.integrations)
+    .where(ne(schema.integrations.type, 'mailosaur'));
 
   const linkedSchedules = await db
     .select()

@@ -18,7 +18,7 @@ import {
   schema,
   type RunResult,
 } from '@qualyx/core';
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
 
 const MCP_TOOLS = [
   {
@@ -216,7 +216,7 @@ export async function POST(request: Request) {
       const enabledIntegrations = await db
         .select()
         .from(schema.integrations)
-        .where(eq(schema.integrations.enabled, true));
+        .where(and(eq(schema.integrations.enabled, true), ne(schema.integrations.type, 'mailosaur')));
       const matchedIds = new Set<string>();
       for (const chType of compiled.notificationChannels) {
         for (const row of enabledIntegrations) {

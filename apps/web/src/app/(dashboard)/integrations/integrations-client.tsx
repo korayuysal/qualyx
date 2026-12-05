@@ -2,7 +2,10 @@
 
 import { useState } from 'react';
 
-type ChannelType = 'slack' | 'teams' | 'telegram' | 'email' | 'sms' | 'webhook';
+type ChannelType = 'slack' | 'teams' | 'telegram' | 'email' | 'sms' | 'webhook' | 'mailosaur';
+
+// Test tools, not places that receive run reports.
+const isTestTool = (type: ChannelType) => type === 'mailosaur';
 type NotifyPolicy = 'failure' | 'always' | 'success';
 
 interface IntegrationItem {
@@ -68,6 +71,13 @@ const CHANNEL_CATALOG: Array<{
     description: 'HMAC-SHA256 signed JSON callbacks for Workspace OS, CI/CD, or custom apps.',
     accent: 'border-gray-700 bg-gray-900/50 text-gray-300',
   },
+  {
+    type: 'mailosaur',
+    label: 'Mailosaur Test Inbox',
+    badge: 'MSR',
+    description: 'Lets test runs read the emails and SMS your app sends: sign-up links, one-time codes, order confirmations.',
+    accent: 'border-rose-800/60 bg-rose-950/20 text-rose-300',
+  },
 ];
 
 export function IntegrationsClient({
@@ -91,7 +101,7 @@ export function IntegrationsClient({
   function openAddModal(type: ChannelType) {
     setSelectedType(type);
     const meta = CHANNEL_CATALOG.find((c) => c.type === type);
-    setName(`${meta?.label ?? type} Notifications`);
+    setName(isTestTool(type) ? (meta?.label ?? type) : `${meta?.label ?? type} Notifications`);
     setNotifyOn('failure');
     setIsDefault(true);
     setBanner(null);
@@ -183,7 +193,12 @@ export function IntegrationsClient({
     );
     setBanner(
       data.ok
-        ? { kind: 'ok', text: `Test notification delivered to "${item.name}"!` }
+        ? {
+            kind: 'ok',
+            text: isTestTool(item.type)
+              ? `"${item.name}" is connected.`
+              : `Test notification delivered to "${item.name}"!`,
+          }
         : { kind: 'error', text: `Test failed for "${item.name}": ${data.error || 'Unknown error'}` },
     );
     setTestingId(null);
@@ -307,6 +322,7 @@ export function IntegrationsClient({
               />
             </div>
 
+            {selectedType && !isTestTool(selectedType) && (
             <div>
               <label className="block text-xs font-medium text-gray-300">When to Notify</label>
               <select
@@ -319,6 +335,7 @@ export function IntegrationsClient({
                 <option value="success">On Success Only</option>
               </select>
             </div>
+            )}
           </div>
 
           {/* Type-specific fields */}
@@ -681,6 +698,37 @@ export function IntegrationsClient({
             </div>
           )}
 
+          {selectedType === 'mailosaur' && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-gray-300">API Key</label>
+                <input
+                  required
+                  type="password"
+                  value={String(formConfig.api_key || '')}
+                  onChange={(e) => setField('api_key', e.target.value)}
+                  className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-300">Server ID</label>
+                <input
+                  required
+                  value={String(formConfig.server_id || '')}
+                  onChange={(e) => setField('server_id', e.target.value)}
+                  className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                  placeholder="abcd1234"
+                />
+              </div>
+              <p className="text-xs text-gray-400 md:col-span-2">
+                Runs with test data on use addresses like name.x1@
+                {String(formConfig.server_id || '<server>')}.mailosaur.net, so the app&apos;s emails land in this inbox.
+                The API key is given to the test agent during runs so it can read them.
+              </p>
+            </div>
+          )}
+
+          {selectedType && !isTestTool(selectedType) && (
           <label className="flex items-center gap-2 text-sm text-gray-300">
             <input
               type="checkbox"
@@ -690,6 +738,7 @@ export function IntegrationsClient({
             />
             Default channel (automatically notify on all runs unless a scenario overrides channels)
           </label>
+          )}
 
           <div className="flex gap-3 pt-1">
             <button
@@ -774,6 +823,8 @@ export function IntegrationsClient({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {!isTestTool(item.type) && (
+                    <>
                     <select
                       aria-label={`Trigger policy for ${item.name}`}
                       value={item.notifyOn}
@@ -795,6 +846,8 @@ export function IntegrationsClient({
                     >
                       {item.isDefault ? 'Default: ON' : 'Default: OFF'}
                     </button>
+                    </>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleToggle(item, 'enabled')}
@@ -808,7 +861,9 @@ export function IntegrationsClient({
                       disabled={testingId === item.id}
                       className="rounded bg-emerald-700/80 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-600 disabled:opacity-50"
                     >
-                      {testingId === item.id ? 'Sending...' : 'Send Test'}
+                      {testingId === item.id
+                        ? isTestTool(item.type) ? 'Checking...' : 'Sending...'
+                        : isTestTool(item.type) ? 'Check Connection' : 'Send Test'}
                     </button>
                     <button
                       type="button"

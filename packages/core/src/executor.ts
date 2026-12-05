@@ -12,6 +12,7 @@ import type {
 import { getApp, getRule, getEnvironmentUrl, getAppSetup } from './config-loader.js';
 import { buildExecutionPrompt, buildDryRunPrompt } from './prompt-builder.js';
 import { runClaude, isClaudeAvailable } from './claude-runner.js';
+import { generateTestData, mailosaurEmailDomain } from './test-data.js';
 import {
   shouldRetry,
   buildRetryContext,
@@ -45,6 +46,7 @@ export class Executor {
   private callbacks: ExecutorCallbacks;
   private setupCompleted: Map<string, boolean>;
   private setupErrors: Map<string, string>;
+  private runId: string = randomUUID();
 
   constructor(config: QualyxConfig, options: ExecutorOptions = {}) {
     this.config = config;
@@ -68,7 +70,7 @@ export class Executor {
       }
     }
 
-    const runId = randomUUID();
+    const runId = this.runId;
     const startedAt = new Date().toISOString();
 
     // Get tests to run based on filters
@@ -311,6 +313,7 @@ export class Executor {
       error: result.error,
       screenshot: result.screenshot,
       retryCount,
+      ...(lastContext.testData ? { testData: lastContext.testData } : {}),
     };
 
     // Notify test complete
@@ -330,6 +333,15 @@ export class Executor {
       credentials: this.resolveCredentials(app),
       collectMetrics: this.options.collectMetrics,
       mailosaur: this.config.integrations?.mailosaur,
+      testData: rule.generate_test_data
+        ? generateTestData({
+            seed: `${this.runId}:${rule.id}`,
+            locale: app.locale,
+            emailDomain: this.config.integrations?.mailosaur
+              ? mailosaurEmailDomain(this.config.integrations.mailosaur.server_id)
+              : undefined,
+          })
+        : undefined,
     };
   }
 

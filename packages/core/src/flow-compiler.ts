@@ -1,4 +1,4 @@
-import { HttpUrlSchema, QualyxConfigSchema, type QualyxConfig } from './types/index.js';
+import { HttpUrlSchema, QualyxConfigSchema, type MailosaurIntegrationConfig, type QualyxConfig } from './types/index.js';
 import { deriveScenarioName } from './scenario-synth.js';
 import type { NotifyPolicy, StoredIntegrationType } from './integrations/dispatcher.js';
 
@@ -16,8 +16,18 @@ export interface CompiledQaFlow {
   schedule: ParsedNaturalSchedule | null;
   notificationChannels: StoredIntegrationType[];
   notifyOn: NotifyPolicy;
+  /** Suggested when the brief describes filling in people's details (checkout, booking, sign-up). */
+  testDataEnabled: boolean;
   prompt: string;
   summary: string;
+}
+
+const TEST_DATA_HINT =
+  /\b(check ?out|purchase|buy|order|cart|basket|book(ing)?|reserv(e|ation)|travell?ers?|passengers?|guests?|pay(ment)?|sign ?up|register|registration)\b/i;
+
+/** Whether a brief describes steps that need personal details filled in. */
+export function briefNeedsTestData(brief: string): boolean {
+  return TEST_DATA_HINT.test(brief);
 }
 
 const VALID_MINUTE_DIVISORS = new Set([1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60]);
@@ -472,6 +482,7 @@ export function compileQaBriefToFlow(input: {
     schedule,
     notificationChannels,
     notifyOn,
+    testDataEnabled: briefNeedsTestData(brief),
     prompt: promptParts.join('\n'),
     summary: summaryBits.join(' · '),
   };
@@ -489,6 +500,9 @@ export function configFromFlow(input: {
   severity?: 'critical' | 'high' | 'medium' | 'low';
   steps?: string[] | null;
   validations?: string[] | null;
+  testDataEnabled?: boolean;
+  paymentTestMode?: boolean;
+  mailosaur?: MailosaurIntegrationConfig;
 }): QualyxConfig {
   const safeUrl = HttpUrlSchema.parse(input.url);
   const structuredSteps = input.steps && input.steps.length > 0 ? [...input.steps] : [];
@@ -512,6 +526,7 @@ export function configFromFlow(input: {
       {
         name: input.name,
         url: safeUrl,
+        payment_test_mode: input.paymentTestMode === true,
         screenshots: {
           on_failure: true,
           on_success: true,
@@ -524,9 +539,11 @@ export function configFromFlow(input: {
             severity: input.severity ?? 'medium',
             steps: finalSteps,
             validations,
+            generate_test_data: input.testDataEnabled === true,
           },
         ],
       },
     ],
+    ...(input.mailosaur ? { integrations: { mailosaur: input.mailosaur } } : {}),
   });
 }

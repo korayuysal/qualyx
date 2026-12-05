@@ -13,7 +13,7 @@ import {
   schema,
 } from '@qualyx/core';
 import { computeNextRunAt, validateCron } from '@/lib/cron';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 
 const CreateFlowSchema = z.object({
   brief: z.string().trim().min(3, 'brief is required'),
@@ -29,6 +29,8 @@ const CreateFlowSchema = z.object({
   enable_schedule: z.boolean().optional(),
   notification_channel_ids: z.array(z.string().uuid()).max(20).optional(),
   notify_on: z.enum(['failure', 'always', 'success']).optional(),
+  test_data: z.boolean().optional(), // fake customer/traveler data; suggested from the brief when omitted
+  payment_test_mode: z.boolean().optional(), // site pays in test mode: allow paying with test cards
   run_now: z.boolean().default(false),
   callback_url: HttpsUrlSchema.optional(),
   callback_secret: z.string().max(256).optional(),
@@ -65,6 +67,8 @@ export async function GET(request: Request) {
       validations: sc.validationsJson ?? [],
       notification_channel_ids: sc.notificationChannelIds ?? [],
       notify_on: sc.notifyOn,
+      test_data: sc.testDataEnabled,
+      payment_test_mode: sc.paymentTestMode,
       schedules: (byScenario.get(sc.id) ?? []).map((sch) => ({
         id: sch.id,
         cron_expression: sch.cronExpression,
@@ -150,7 +154,7 @@ export async function POST(request: Request) {
     const allIntegrations = await db
       .select()
       .from(schema.integrations)
-      .where(eq(schema.integrations.enabled, true));
+      .where(and(eq(schema.integrations.enabled, true), ne(schema.integrations.type, 'mailosaur')));
     const matched = new Set<string>();
     for (const chType of compiled.notificationChannels) {
       for (const row of allIntegrations) {
@@ -171,6 +175,8 @@ export async function POST(request: Request) {
   const finalName = data.name?.trim() || compiled.name;
   const finalSeverity = data.severity ?? compiled.severity;
   const finalNotifyOn = data.notify_on ?? compiled.notifyOn;
+  const finalTestData = data.test_data ?? compiled.testDataEnabled;
+  const finalPaymentTestMode = data.payment_test_mode ?? false;
 
   // Atomic transaction for scenario + optional schedule + optional run record
   const { scenario, createdSchedule, createdRun } = await db.transaction(async (tx) => {
@@ -186,6 +192,8 @@ export async function POST(request: Request) {
         validationsJson: finalValidations,
         notificationChannelIds: channelIds,
         notifyOn: finalNotifyOn,
+        testDataEnabled: finalTestData,
+        paymentTestMode: finalPaymentTestMode,
         createdBy: identity.userId ?? null,
         updatedBy: identity.userId ?? null,
       })
@@ -274,6 +282,8 @@ export async function POST(request: Request) {
         validations: finalValidations,
         notification_channel_ids: channelIds,
         notify_on: finalNotifyOn,
+        test_data: finalTestData,
+        payment_test_mode: finalPaymentTestMode,
         schedule: createdSchedule
           ? {
               id: createdSchedule.id,

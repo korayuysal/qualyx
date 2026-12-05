@@ -3,7 +3,7 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { verifyApiOrSession, getScreenshotsRoot } from '@/lib/api-auth';
 import { getAppBaseUrl, isValidUuid } from '@/lib/http';
-import { isHttpUrl, schema } from '@qualyx/core';
+import { isHttpUrl, schema, type TestDataSet } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { asc, desc, eq } from 'drizzle-orm';
 
@@ -28,6 +28,28 @@ function extractExecutionError(resultJson: unknown): string | null {
     if (typeof err === 'string' && err.trim()) return err;
   }
   return null;
+}
+
+/** Generated test data as a compact table, so a failure can be reproduced by hand. */
+function testDataHtml(raw: unknown): string {
+  if (!raw || typeof raw !== 'object') return '';
+  const data = raw as TestDataSet;
+  const people = [
+    { role: 'Customer', p: data.customer },
+    ...(data.adults ?? []).map((p, i) => ({ role: `Adult ${i + 1}`, p })),
+    ...(data.children ?? []).map((p, i) => ({ role: `Child ${i + 1}`, p })),
+  ].filter((x) => x.p);
+  const rows = people
+    .map(
+      ({ role, p }) =>
+        `<tr><td>${esc(role)}</td><td>${esc(`${p.firstName} ${p.lastName}`)}</td><td>${esc(p.email)}</td><td>${esc(p.phone)}</td><td>${esc(p.birthDate)}</td><td>${esc(p.passport?.number ?? '')}</td></tr>`,
+    )
+    .join('');
+  const a = data.customer?.address;
+  const address = a ? `${a.street}, ${a.postalCode} ${a.city}, ${a.country}` : '';
+  return `<div class="sub"><strong>Test data</strong> <span class="muted">(seed ${esc(String(data.seed ?? ''))}, locale ${esc(String(data.locale ?? ''))})</span>
+    <table><tr><th>Role</th><th>Name</th><th>Email</th><th>Phone</th><th>Born</th><th>Passport</th></tr>${rows}</table>
+    ${address ? `<div class="muted">Customer address: ${esc(address)}</div>` : ''}</div>`;
 }
 
 export async function GET(
@@ -124,6 +146,7 @@ export async function GET(
         screenshot: r.screenshot,
         steps: r.stepsJson,
         validations: r.validationsJson,
+        test_data: r.testDataJson ?? null,
       })),
       notifications: deliveries.map((d) => ({
         channel_type: d.channelType,
@@ -191,6 +214,7 @@ export async function GET(
           ${r.error ? `<pre class="err">${esc(r.error)}</pre>` : ''}
           ${steps ? `<div class="sub"><strong>Steps</strong><ul>${steps}</ul></div>` : ''}
           ${vals ? `<div class="sub"><strong>Validations</strong><ul>${vals}</ul></div>` : ''}
+          ${testDataHtml(r.testDataJson)}
         </div>
       `;
     })
