@@ -1,5 +1,7 @@
 import PgBoss from 'pg-boss';
-import { pgSslConfig, pgDirectConnectionString } from '@qualyx/core';
+import { eq } from 'drizzle-orm';
+import { enqueueRunJob, pgSslConfig, pgDirectConnectionString, schema, type RunScenarioJobData } from '@qualyx/core';
+import { db } from '@/lib/db';
 
 let bossPromise: Promise<PgBoss> | null = null;
 
@@ -18,4 +20,21 @@ export function getBoss(): Promise<PgBoss> {
   return bossPromise;
 }
 
-export const JOB_RUN_SCENARIO = 'run-scenario';
+/** Enqueue a run; if that fails, mark the run failed so it does not stay "running", then rethrow. */
+export async function enqueueRun(job: RunScenarioJobData): Promise<void> {
+  try {
+    await enqueueRunJob(await getBoss(), job);
+  } catch (err) {
+    await db
+      .update(schema.runs)
+      .set({
+        status: 'failed',
+        completedAt: new Date(),
+        resultJson: { error: err instanceof Error ? err.message : 'Queue dispatch failed' },
+      })
+      .where(eq(schema.runs.id, job.runId));
+    throw err;
+  }
+}
+
+export { JOB_RUN_SCENARIO } from '@qualyx/core';

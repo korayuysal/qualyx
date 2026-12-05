@@ -100,6 +100,10 @@ export {
 } from './password-reset.js';
 export type { PasswordResetStore, PasswordResetDeps, ResetPasswordResult, ResetMail, SendMail, QualyxPgDatabase } from './password-reset.js';
 
+// Job queue
+export { JOB_RUN_SCENARIO, enqueueRunJob } from './run-queue.js';
+export type { RunScenarioJobData, RunQueueSender } from './run-queue.js';
+
 // Database (PostgreSQL)
 export { getDb, closeDb, schema, pgSslConfig, pgDirectConnectionString } from './db/index.js';
 export type { Database } from './db/index.js';

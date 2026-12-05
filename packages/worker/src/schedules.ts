@@ -1,8 +1,8 @@
 import type PgBoss from 'pg-boss';
 import cronParser from 'cron-parser';
 import { and, eq, isNull, lte, or } from 'drizzle-orm';
-import { getDb, schema } from '@qualyx/core';
-import { JOB_RUN_SCENARIO, JOB_SCHEDULE_TICK } from './queue.js';
+import { enqueueRunJob, getDb, schema } from '@qualyx/core';
+import { JOB_SCHEDULE_TICK } from './queue.js';
 
 const TICK_CRON = '* * * * *';
 
@@ -84,8 +84,8 @@ export async function handleScheduleTick(
         .returning({ id: schema.runs.id });
 
       try {
-        await boss.send(
-          JOB_RUN_SCENARIO,
+        await enqueueRunJob(
+          boss,
           {
             runId: run.id,
             scenarioId: schedule.scenarioId,
@@ -94,7 +94,7 @@ export async function handleScheduleTick(
                 ? schedule.notificationChannelIds
                 : undefined,
           },
-          { id: run.id, singletonKey: `schedule:${schedule.id}:${slotKey}` },
+          { singletonKey: `schedule:${schedule.id}:${slotKey}` },
         );
       } catch (enqueueErr) {
         // Mark the run failed AND restore schedule claim so next tick retries without dropping the scheduled run

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
-import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
+import { enqueueRun } from '@/lib/queue';
 import { verifyApiOrSession } from '@/lib/api-auth';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { HttpUrlSchema, HttpsUrlSchema, compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
@@ -121,19 +121,14 @@ export async function POST(request: Request) {
     })
     .returning();
 
-  const boss = await getBoss();
-  await boss.send(
-    JOB_RUN_SCENARIO,
-    {
-      runId: run.id,
-      scenarioId: scenario.id,
-      callbackUrl: parsed.callback_url,
-      callbackSecret: parsed.callback_secret,
-      externalRef: parsed.external_ref,
-      notificationChannelIds: parsed.notification_channel_ids,
-    },
-    { id: run.id },
-  );
+  await enqueueRun({
+    runId: run.id,
+    scenarioId: scenario.id,
+    callbackUrl: parsed.callback_url,
+    callbackSecret: parsed.callback_secret,
+    externalRef: parsed.external_ref,
+    notificationChannelIds: parsed.notification_channel_ids,
+  });
 
   const baseUrl = getAppBaseUrl();
   return NextResponse.json(

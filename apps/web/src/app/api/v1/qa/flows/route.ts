@@ -3,11 +3,12 @@ import { z } from 'zod';
 import { verifyApiOrSession } from '@/lib/api-auth';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
-import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
+import { getBoss } from '@/lib/queue';
 import {
   HttpUrlSchema,
   HttpsUrlSchema,
   compileQaBriefToFlow,
+  enqueueRunJob,
   parseNaturalSchedule,
   schema,
 } from '@qualyx/core';
@@ -226,9 +227,8 @@ export async function POST(request: Request) {
 
   if (createdRun) {
     try {
-      const boss = await getBoss();
-      await boss.send(
-        JOB_RUN_SCENARIO,
+      await enqueueRunJob(
+        await getBoss(),
         {
           runId: createdRun.id,
           scenarioId: scenario.id,
@@ -237,7 +237,6 @@ export async function POST(request: Request) {
           externalRef: data.external_ref,
           notificationChannelIds: channelIds,
         },
-        { id: createdRun.id },
       );
     } catch (err) {
       await db
