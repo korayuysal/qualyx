@@ -147,6 +147,9 @@ export async function dispatchStoredIntegration(
               .filter(Boolean);
         const port = Number(integration.config.smtp_port ?? 587);
         const cfg: EmailConfig = {
+          provider: integration.config.provider === 'cloudflare' ? 'cloudflare' : 'smtp',
+          cf_account_id: integration.config.cf_account_id ? String(integration.config.cf_account_id) : undefined,
+          cf_api_token: integration.config.cf_api_token ? String(integration.config.cf_api_token) : undefined,
           smtp_host: String(integration.config.smtp_host || ''),
           smtp_port: port,
           smtp_secure: parseBooleanFlag(integration.config.smtp_secure, port === 465),

@@ -96,7 +96,7 @@ export function IntegrationsClient({
     setIsDefault(true);
     setBanner(null);
     if (type === 'email') {
-      setFormConfig({ smtp_port: '587', smtp_secure: false, subject_prefix: '[Qualyx]' });
+      setFormConfig({ provider: 'smtp', smtp_port: '587', smtp_secure: false, subject_prefix: '[Qualyx]' });
     } else if (type === 'sms') {
       setFormConfig({ provider: 'twilio' });
     } else {
@@ -417,6 +417,79 @@ export function IntegrationsClient({
           )}
 
           {selectedType === 'email' && (
+            <div className="space-y-4">
+              <div className="flex gap-4 text-xs">
+                <label className="flex items-center gap-2 text-gray-300">
+                  <input
+                    type="radio"
+                    checked={(formConfig.provider || 'smtp') === 'smtp'}
+                    onChange={() => setField('provider', 'smtp')}
+                  />
+                  SMTP
+                </label>
+                <label className="flex items-center gap-2 text-gray-300">
+                  <input
+                    type="radio"
+                    checked={formConfig.provider === 'cloudflare'}
+                    onChange={() => setField('provider', 'cloudflare')}
+                  />
+                  Cloudflare Email Sending
+                </label>
+              </div>
+
+              {formConfig.provider === 'cloudflare' ? (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-300">Cloudflare Account ID</label>
+                  <input
+                    required
+                    value={String(formConfig.cf_account_id || '')}
+                    onChange={(e) => setField('cf_account_id', e.target.value)}
+                    className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                    placeholder="32-character account ID"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-300">API Token (Email Sending: Edit)</label>
+                  <input
+                    required
+                    type="password"
+                    value={String(formConfig.cf_api_token || '')}
+                    onChange={(e) => setField('cf_api_token', e.target.value)}
+                    className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-300">Subject Prefix</label>
+                  <input
+                    value={String(formConfig.subject_prefix || '[Qualyx]')}
+                    onChange={(e) => setField('subject_prefix', e.target.value)}
+                    className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-300">From Email (domain set up in Cloudflare)</label>
+                  <input
+                    required
+                    type="email"
+                    value={String(formConfig.from || '')}
+                    onChange={(e) => setField('from', e.target.value)}
+                    className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                    placeholder="qa@yourdomain.com"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-medium text-gray-300">Recipient Emails (comma-separated)</label>
+                  <input
+                    required
+                    value={String(formConfig.to || '')}
+                    onChange={(e) => setField('to', e.target.value)}
+                    className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
+                    placeholder="founder@yourdomain.com, qa-team@yourdomain.com"
+                  />
+                </div>
+              </div>
+              ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <div>
                 <label className="block text-xs font-medium text-gray-300">SMTP Host</label>
@@ -486,6 +559,8 @@ export function IntegrationsClient({
                   placeholder="founder@yourdomain.com, qa-team@yourdomain.com"
                 />
               </div>
+            </div>
+              )}
             </div>
           )}
 

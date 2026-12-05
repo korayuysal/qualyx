@@ -26,6 +26,11 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
 - First user: register with an invite code. Create one on the server:
   `docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec db psql -U qualyx -c "insert into invite_codes (code) values ('<code>')"`
 
+- Password reset ("Forgot password?" on the login page) sends through the enabled Email integration
+  (Integrations page; the default one if there are several). Links expire after 30 minutes.
+  Provider SMTP or Cloudflare Email Sending (account ID + API token with Email Sending permission; the from
+  domain must be set up for sending; the Workers Free plan only delivers to verified addresses).
+
 ## Claude credentials for the worker
 
 The worker runs the Claude CLI with the credentials in `/opt/qualyx/deploy/claude-home/.claude` (never shipped by CD,

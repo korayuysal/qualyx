@@ -35,6 +35,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           email: user.email,
           name: user.name,
           role: user.role,
+          passwordChangedAt: user.passwordChangedAt?.getTime() ?? 0,
         };
       },
     }),
@@ -45,6 +46,17 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (user) {
         token.id = user.id;
         token.role = (user as { role: string }).role;
+        token.passwordChangedAt = (user as { passwordChangedAt: number }).passwordChangedAt;
+        return token;
+      }
+      // A password reset ends every session issued before it; returning null clears the cookie.
+      const [current] = await db
+        .select({ passwordChangedAt: schema.users.passwordChangedAt })
+        .from(schema.users)
+        .where(eq(schema.users.id, token.id as string))
+        .limit(1);
+      if (!current || (current.passwordChangedAt?.getTime() ?? 0) !== (token.passwordChangedAt ?? 0)) {
+        return null;
       }
       return token;
     },

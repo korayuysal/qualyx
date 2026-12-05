@@ -1,6 +1,7 @@
-import { createTransport, type Transporter } from 'nodemailer';
+import { createTransport } from 'nodemailer';
 import type { RunResult, EmailConfig, QualyxConfig } from '../types/index.js';
 import { assertSafeSmtpHost, isHttpUrl } from '../url-guard.js';
+import { createEmailSender, isValidCloudflareAccountId, type EmailSender } from './email-transport.js';
 
 function escapeHtml(value: string): string {
   return value
@@ -16,19 +17,11 @@ function escapeHtml(value: string): string {
  */
 export class EmailNotifier {
   private config: EmailConfig;
-  private transporter: Transporter;
+  private sendMail: EmailSender;
 
   constructor(config: EmailConfig) {
     this.config = config;
-    this.transporter = createTransport({
-      host: config.smtp_host,
-      port: config.smtp_port,
-      secure: config.smtp_secure,
-      auth: {
-        user: config.smtp_user,
-        pass: config.smtp_pass,
-      },
-    });
+    this.sendMail = createEmailSender(config);
   }
 
   /**
@@ -192,25 +185,32 @@ ${reportUrl ? `\nView Report: ${reportUrl}` : ''}
       return;
     }
 
-    await assertSafeSmtpHost(this.config.smtp_host);
-
     const mailOptions = {
       from: this.config.from,
-      to: this.config.to.join(', '),
+      to: this.config.to,
       subject: this.buildSubject(runResult, organizationName),
       text: this.buildTextBody(runResult, organizationName, reportUrl),
       html: this.buildHtmlBody(runResult, organizationName, reportUrl),
     };
 
-    await this.transporter.sendMail(mailOptions);
+    await this.sendMail(mailOptions);
   }
 
   /**
-   * Verify SMTP connection.
+   * Verify SMTP connection. Cloudflare has no handshake, so only its settings are checked.
    */
   async verify(): Promise<boolean> {
+    if (this.config.provider === 'cloudflare') {
+      return isValidCloudflareAccountId(this.config.cf_account_id) && Boolean(this.config.cf_api_token);
+    }
     try {
-      await this.transporter.verify();
+      await assertSafeSmtpHost(this.config.smtp_host ?? '');
+      await createTransport({
+        host: this.config.smtp_host,
+        port: this.config.smtp_port,
+        secure: this.config.smtp_secure,
+        auth: this.config.smtp_user ? { user: this.config.smtp_user, pass: this.config.smtp_pass ?? '' } : undefined,
+      }).verify();
       return true;
     } catch {
       return false;
