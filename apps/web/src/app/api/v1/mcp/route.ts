@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { isAdminIdentity, verifyApiOrSession, getScreenshotsRoot } from '@/lib/api-auth';
 import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
-import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
+import { enqueueRun, getBoss } from '@/lib/queue';
 import { computeNextRunAt, validateCron } from '@/lib/cron';
 import {
   HttpUrlSchema,
@@ -13,6 +13,7 @@ import {
   decryptSecret,
   deriveScenarioName,
   dispatchStoredIntegration,
+  enqueueRunJob,
   parseNaturalSchedule,
   schema,
   type RunResult,
@@ -280,9 +281,8 @@ export async function POST(request: Request) {
 
       if (runId) {
         try {
-          const boss = await getBoss();
-          await boss.send(
-            JOB_RUN_SCENARIO,
+          await enqueueRunJob(
+            await getBoss(),
             {
               runId,
               scenarioId: scenario.id,
@@ -290,7 +290,6 @@ export async function POST(request: Request) {
               externalRef: typeof args.external_ref === 'string' ? args.external_ref : undefined,
               notificationChannelIds: channelIds,
             },
-            { id: runId },
           );
         } catch (err) {
           await db
@@ -387,17 +386,12 @@ export async function POST(request: Request) {
         return { scenario: sc, run: r };
       });
 
-      const boss = await getBoss();
-      await boss.send(
-        JOB_RUN_SCENARIO,
-        {
-          runId: run.id,
-          scenarioId: scenario.id,
-          callbackUrl,
-          externalRef: typeof args.external_ref === 'string' ? args.external_ref : undefined,
-        },
-        { id: run.id },
-      );
+      await enqueueRun({
+        runId: run.id,
+        scenarioId: scenario.id,
+        callbackUrl,
+        externalRef: typeof args.external_ref === 'string' ? args.external_ref : undefined,
+      });
 
       return NextResponse.json({
         jsonrpc: '2.0',

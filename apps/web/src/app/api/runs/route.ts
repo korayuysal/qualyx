@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
+import { enqueueRun } from '@/lib/queue';
 import { schema } from '@qualyx/core';
 import { eq } from 'drizzle-orm';
 
@@ -38,8 +38,7 @@ export async function POST(request: Request) {
     .returning();
 
   // Enqueue a pg-boss job for the worker to pick up
-  const boss = await getBoss();
-  await boss.send(JOB_RUN_SCENARIO, { runId: run.id, scenarioId }, { id: run.id });
+  await enqueueRun({ runId: run.id, scenarioId });
 
   return NextResponse.json({ runId: run.id }, { status: 201 });
 }
