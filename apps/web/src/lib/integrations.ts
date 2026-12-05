@@ -1,6 +1,7 @@
 import {
   assertSafeOutboundUrl,
   assertSafeSmtpHost,
+  isValidCloudflareAccountId,
   validateChannelHostAllowlist,
 } from '@qualyx/core';
 
@@ -64,18 +65,30 @@ export function normalizeChannelConfig(
 
     case 'email': {
       const port = Number(raw.smtp_port ?? 587);
-      return {
-        smtp_host: typeof raw.smtp_host === 'string' ? raw.smtp_host.trim() : '',
-        smtp_port: Number.isFinite(port) && port > 0 && port <= 65535 ? port : 587,
-        smtp_secure: parseBool(raw.smtp_secure, port === 465),
-        smtp_user: typeof raw.smtp_user === 'string' ? raw.smtp_user.trim() : '',
-        smtp_pass: typeof raw.smtp_pass === 'string' ? raw.smtp_pass : '',
+      const common = {
         from: typeof raw.from === 'string' ? raw.from.trim() : '',
         to: splitList(raw.to),
         subject_prefix:
           typeof raw.subject_prefix === 'string' && raw.subject_prefix.trim()
             ? raw.subject_prefix.trim()
             : '[Qualyx]',
+      };
+      if (raw.provider === 'cloudflare') {
+        return {
+          provider: 'cloudflare',
+          cf_account_id: typeof raw.cf_account_id === 'string' ? raw.cf_account_id.trim() : '',
+          cf_api_token: typeof raw.cf_api_token === 'string' ? raw.cf_api_token.trim() : '',
+          ...common,
+        };
+      }
+      return {
+        provider: 'smtp',
+        smtp_host: typeof raw.smtp_host === 'string' ? raw.smtp_host.trim() : '',
+        smtp_port: Number.isFinite(port) && port > 0 && port <= 65535 ? port : 587,
+        smtp_secure: parseBool(raw.smtp_secure, port === 465),
+        smtp_user: typeof raw.smtp_user === 'string' ? raw.smtp_user.trim() : '',
+        smtp_pass: typeof raw.smtp_pass === 'string' ? raw.smtp_pass : '',
+        ...common,
       };
     }
 
@@ -141,6 +154,18 @@ export async function validateChannelConfig(
 
     case 'email': {
       const toList = splitList(config.to);
+      if (config.provider === 'cloudflare') {
+        if (!isValidCloudflareAccountId(config.cf_account_id)) {
+          return 'Cloudflare account ID must be 32 hex characters';
+        }
+        if (!config.cf_api_token || !config.from) {
+          return 'Cloudflare email requires an API token and from address';
+        }
+        if (toList.length === 0) {
+          return 'Email requires at least one recipient in "to"';
+        }
+        return null;
+      }
       if (!config.smtp_host || !config.smtp_user || !config.smtp_pass || !config.from) {
         return 'Email requires smtp_host, smtp_user, smtp_pass, and from address';
       }

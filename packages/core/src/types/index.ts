@@ -104,16 +104,29 @@ export const SlackConfigSchema = z.object({
 });
 
 export const EmailConfigSchema = z.object({
-  smtp_host: z.string().min(1),
+  provider: z.enum(['smtp', 'cloudflare']).optional(), // unset means smtp
+  smtp_host: z.string().min(1).optional(),
   smtp_port: z.number().default(587),
   smtp_secure: z.boolean().default(false), // true for 465, false for other ports
-  smtp_user: z.string().min(1),
-  smtp_pass: z.string().min(1),
+  smtp_user: z.string().min(1).optional(),
+  smtp_pass: z.string().min(1).optional(),
+  // Cloudflare Email Sending REST API
+  cf_account_id: z.string().regex(/^[0-9a-f]{32}$/i, 'must be a 32-character Cloudflare account ID').optional(),
+  cf_api_token: z.string().min(1).optional(),
   from: z.string().email(),
   to: z.array(z.string().email()).min(1),
   on_failure: z.boolean().default(true),
   on_success: z.boolean().default(false),
   subject_prefix: z.string().default('[Qualyx]'),
+}).superRefine((cfg, ctx) => {
+  const required = cfg.provider === 'cloudflare'
+    ? (['cf_account_id', 'cf_api_token'] as const)
+    : (['smtp_host', 'smtp_user', 'smtp_pass'] as const);
+  for (const key of required) {
+    if (!cfg[key]) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} is required for the ${cfg.provider ?? 'smtp'} provider` });
+    }
+  }
 });
 
 export const TeamsConfigSchema = z.object({

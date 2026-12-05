@@ -141,3 +141,16 @@ describe('EmailNotifier', () => {
     });
   });
 });
+
+describe('EmailNotifier.verify with Cloudflare', () => {
+  const base = { from: 'qa@test.com', to: ['team@test.com'], smtp_port: 587, smtp_secure: false, on_failure: true, on_success: false, subject_prefix: '[Qualyx]' };
+
+  it('checks the account ID and token instead of an SMTP handshake', async () => {
+    const ok = new EmailNotifier({ ...base, provider: 'cloudflare', cf_account_id: '0123456789abcdef0123456789abcdef', cf_api_token: 't' });
+    expect(await ok.verify()).toBe(true);
+    const badId = new EmailNotifier({ ...base, provider: 'cloudflare', cf_account_id: 'nope', cf_api_token: 't' });
+    expect(await badId.verify()).toBe(false);
+    const noToken = new EmailNotifier({ ...base, provider: 'cloudflare', cf_account_id: '0123456789abcdef0123456789abcdef' });
+    expect(await noToken.verify()).toBe(false);
+  });
+});

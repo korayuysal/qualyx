@@ -108,6 +108,34 @@ describe('Notification Dispatcher, Policy Scoping, and Escaping', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('sends a stored Cloudflare Email integration through the Cloudflare API', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(JSON.stringify({ success: true, result: { delivered: ['qa@example.com'] } }), { status: 200 }),
+    );
+    const cloudflare: StoredIntegrationRecord = {
+      id: 'id-cf',
+      type: 'email',
+      name: 'Cloudflare mail',
+      enabled: true,
+      notifyOn: 'always',
+      config: {
+        provider: 'cloudflare',
+        cf_account_id: '0123456789abcdef0123456789abcdef',
+        cf_api_token: 'cf-token',
+        from: 'qualyx@example.com',
+        to: ['qa@example.com'],
+      },
+    };
+
+    const [outcome] = await dispatchAllStoredIntegrations([cloudflare], passingRun, 'Flow');
+
+    expect(outcome.status).toBe('sent');
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/email/sending/send');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer cf-token');
+    expect(JSON.parse(String(init.body))).toMatchObject({ from: 'qualyx@example.com', to: ['qa@example.com'] });
+  });
+
   it('escapes HTML in email reports and blocks javascript: report URLs', () => {
     const email = new EmailNotifier({
       smtp_host: 'smtp.example.com',

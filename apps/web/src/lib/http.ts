@@ -6,6 +6,10 @@ export function isValidUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_REGEX.test(value);
 }
 
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function getAppBaseUrl(): string {
   return (process.env.APP_URL || process.env.AUTH_URL || '').replace(/\/$/, '');
 }

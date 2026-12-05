@@ -40,6 +40,8 @@ export * from './types/feature-verify.js';
 // Integrations
 export { SlackNotifier, sendSlackNotification } from './integrations/slack.js';
 export { EmailNotifier, sendEmailNotification } from './integrations/email.js';
+export { createEmailSender, isValidCloudflareAccountId, CloudflareEmailError } from './integrations/email-transport.js';
+export type { EmailProvider, EmailTransportConfig, EmailSender, OutgoingEmail } from './integrations/email-transport.js';
 export { TeamsNotifier, sendTeamsNotification } from './integrations/teams.js';
 export { TelegramNotifier, sendTelegramNotification } from './integrations/telegram.js';
 export { SmsNotifier, sendSmsNotification } from './integrations/sms.js';
@@ -84,6 +86,19 @@ export {
   hashConfig,
   analyzeTestTrend,
 } from './storage/results.js';
+
+// Password reset
+export {
+  requestPasswordReset,
+  resetPassword,
+  validateNewPassword,
+  hashResetToken,
+  buildResetMail,
+  createPasswordResetStore,
+  loadAccountSendMail,
+  RESET_TOKEN_TTL_MS,
+} from './password-reset.js';
+export type { PasswordResetStore, PasswordResetDeps, ResetPasswordResult, ResetMail, SendMail, QualyxPgDatabase } from './password-reset.js';
 
 // Database (PostgreSQL)
 export { getDb, closeDb, schema, pgSslConfig, pgDirectConnectionString } from './db/index.js';

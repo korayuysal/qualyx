@@ -1,0 +1,19 @@
+import { NextResponse } from 'next/server';
+import { requestPasswordReset } from '@qualyx/core';
+import { isPlainObject, parseJsonBody } from '@/lib/http';
+import { passwordResetDeps } from '@/lib/password-reset';
+
+export async function POST(request: Request) {
+  const body = await parseJsonBody<{ email?: unknown }>(request);
+  if (!body.ok) return body.response;
+  if (!isPlainObject(body.data)) {
+    return NextResponse.json({ error: 'Expected a JSON object' }, { status: 400 });
+  }
+
+  // Not awaited and the same answer either way: neither the response nor its timing reveals whether the account exists.
+  requestPasswordReset(body.data.email, passwordResetDeps()).catch((err) => {
+    console.error('[qualyx:password-reset] request failed:', err instanceof Error ? err.message : err);
+  });
+
+  return NextResponse.json({ ok: true });
+}

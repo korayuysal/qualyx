@@ -118,6 +118,15 @@ export function buildIntegrationPreview(
         thread_id: config.message_thread_id ? String(config.message_thread_id) : undefined,
       };
     case 'email':
+      if (config.provider === 'cloudflare') {
+        return {
+          provider: 'cloudflare',
+          account_id: typeof config.cf_account_id === 'string' ? config.cf_account_id : '',
+          api_token: typeof config.cf_api_token === 'string' ? maskSecretValue(config.cf_api_token) : '',
+          from: typeof config.from === 'string' ? config.from : '',
+          to: Array.isArray(config.to) ? config.to : [],
+        };
+      }
       return {
         smtp_host: typeof config.smtp_host === 'string' ? config.smtp_host : '',
         smtp_port: Number(config.smtp_port ?? 587),
