@@ -309,6 +309,8 @@ export interface ClaudeRunnerOptions {
   headless: boolean;
   retries: number;
   dryRun: boolean;
+  /** Aborting kills the Claude process. */
+  signal?: AbortSignal;
 }
 
 export interface ClaudeResponse {

@@ -152,4 +152,28 @@ describe('Executor', () => {
       expect(result).toHaveProperty('failed');
     });
   });
+
+  describe('abort signal', () => {
+    it('starts no test once the signal is aborted', async () => {
+      const abort = new AbortController();
+      abort.abort();
+      const onTestStart = vi.fn();
+      const executor = new Executor(mockConfig, { signal: abort.signal, callbacks: { onTestStart } });
+
+      await expect(executor.run()).rejects.toThrow();
+      expect(onTestStart).not.toHaveBeenCalled();
+    });
+
+    it('stops before the next test when aborted mid-run', async () => {
+      const abort = new AbortController();
+      const onTestStart = vi.fn();
+      const executor = new Executor(mockConfig, {
+        signal: abort.signal,
+        callbacks: { onTestStart, onTestComplete: () => abort.abort() },
+      });
+
+      await expect(executor.run()).rejects.toThrow();
+      expect(onTestStart).toHaveBeenCalledTimes(1);
+    });
+  });
 });

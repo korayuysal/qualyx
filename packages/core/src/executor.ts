@@ -32,6 +32,8 @@ export interface ExecutorCallbacks {
 
 export interface ExecutorOptions extends RunOptions {
   callbacks?: ExecutorCallbacks;
+  /** Stops the run: no new test starts and the running Claude process is killed. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -245,6 +247,7 @@ export class Executor {
    * Execute a single test with retry logic.
    */
   private async executeTest(app: App, rule: Rule): Promise<TestResult> {
+    this.options.signal?.throwIfAborted();
     // Notify test start
     await this.callbacks.onTestStart?.(app, rule);
 
@@ -265,6 +268,7 @@ export class Executor {
       timeout,
       dryRun: this.options.dryRun,
       headless: !this.options.headed,
+      signal: this.options.signal,
     });
 
     // Retry loop
@@ -286,6 +290,7 @@ export class Executor {
         timeout,
         dryRun: this.options.dryRun,
         headless: !this.options.headed,
+        signal: this.options.signal,
       });
     }
 
@@ -377,6 +382,7 @@ export class Executor {
         timeout,
         dryRun: this.options.dryRun,
         headless: !this.options.headed,
+        signal: this.options.signal,
       });
 
       if (result.status === 'passed') {

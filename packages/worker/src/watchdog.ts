@@ -108,7 +108,11 @@ function readRequeuedAt(resultJson: unknown): number | undefined {
 }
 
 /** Requeue or fail runs that are stuck in "running". Called from the per-minute tick. */
-export async function checkStuckRuns(boss: PgBoss, now = new Date()): Promise<void> {
+export async function checkStuckRuns(
+  boss: PgBoss,
+  onRunFailed: (run: { runId: string; scenarioId: string }, error: string) => Promise<void>,
+  now = new Date(),
+): Promise<void> {
   const db = getDb();
   const candidates = await db
     .select({
@@ -140,13 +144,14 @@ export async function checkStuckRuns(boss: PgBoss, now = new Date()): Promise<vo
           await failRunIfRunning(run.id, MSG_NEVER_QUEUED);
           continue;
         }
+        // The original job data is gone: the callback (its secret is not stored) and per-request
+        // channels cannot be restored.
+        await enqueueRunJob(boss, { runId: run.id, scenarioId: run.scenarioId });
         const previous = run.resultJson && typeof run.resultJson === 'object' ? run.resultJson : {};
         await db
           .update(schema.runs)
           .set({ resultJson: { ...previous, _watchdog: { requeuedAt: now.toISOString() } } })
           .where(and(eq(schema.runs.id, run.id), eq(schema.runs.status, 'running')));
-        // The original job data is gone: callback and per-request channels cannot be restored.
-        await enqueueRunJob(boss, { runId: run.id, scenarioId: run.scenarioId });
         console.warn(`[watchdog] Run ${run.id} had no queued job after 5 minutes; requeued it.`);
       } else if (action.kind === 'fail') {
         if (action.cancelJob) {
@@ -154,6 +159,7 @@ export async function checkStuckRuns(boss: PgBoss, now = new Date()): Promise<vo
         }
         if (await failRunIfRunning(run.id, action.error)) {
           console.error(`[watchdog] Run ${run.id} failed: ${action.error}`);
+          if (run.scenarioId) await onRunFailed({ runId: run.id, scenarioId: run.scenarioId }, action.error);
         }
       }
     } catch (err) {

@@ -1,5 +1,5 @@
 import { createBoss, JOB_RUN_SCENARIO, JOB_SCHEDULE_TICK } from './queue.js';
-import { handleRunScenario } from './handler.js';
+import { handleRunScenario, reportStoppedRun } from './handler.js';
 import { ensureScheduleTick, handleScheduleTick } from './schedules.js';
 import { checkStuckRuns, ensureRunQueue } from './watchdog.js';
 
@@ -21,7 +21,7 @@ async function main() {
     { batchSize: 1 },
     async (jobs) => {
       await handleScheduleTick(boss, jobs);
-      await checkStuckRuns(boss);
+      await checkStuckRuns(boss, reportStoppedRun);
     },
   );
   await ensureScheduleTick(boss);

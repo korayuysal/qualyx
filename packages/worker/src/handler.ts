@@ -137,9 +137,125 @@ export function persistScreenshot(
 
 export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Promise<void> {
   for (const job of jobs) {
-    await runWithDeadline(processJob(job), RUN_MAX_DURATION_MS, () =>
-      failRunIfRunning(job.data.runId, MSG_TOO_LONG),
-    );
+    const abort = new AbortController();
+    await runWithDeadline(processJob(job, abort.signal), RUN_MAX_DURATION_MS, async () => {
+      abort.abort();
+      if (await failRunIfRunning(job.data.runId, MSG_TOO_LONG)) {
+        await reportStoppedRun(job.data, MSG_TOO_LONG);
+      }
+    });
+  }
+}
+
+function buildFailedRunResult(p: {
+  runId: string;
+  scenarioId: string;
+  scenarioName: string;
+  severity?: string | null;
+  message: string;
+  totalTests: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+}): RunResult {
+  const nowIso = new Date().toISOString();
+  return {
+    runId: p.runId,
+    startedAt: nowIso,
+    completedAt: nowIso,
+    duration: 0,
+    totalTests: Math.max(p.totalTests, 1),
+    passed: p.passed,
+    failed: Math.max(p.failed, 1),
+    skipped: p.skipped,
+    environment: 'default',
+    results: [
+      {
+        ruleId: p.scenarioId,
+        ruleName: p.scenarioName,
+        appName: p.scenarioName,
+        status: 'failed',
+        severity: p.severity || 'high',
+        startedAt: nowIso,
+        completedAt: nowIso,
+        duration: 0,
+        steps: [],
+        validations: [],
+        error: p.message,
+        retryCount: 0,
+      },
+    ],
+  };
+}
+
+/**
+ * Tell the scenario's channels and the API caller that a run was stopped (deadline or watchdog).
+ * Without the job data (watchdog), there is no callback secret, so no callback is sent.
+ */
+export async function reportStoppedRun(job: RunScenarioJob, message: string): Promise<void> {
+  try {
+    const db = getDb();
+    const [scenario] = await db
+      .select({
+        name: schema.scenarios.name,
+        severity: schema.scenarios.severity,
+        notifyOn: schema.scenarios.notifyOn,
+        notificationChannelIds: schema.scenarios.notificationChannelIds,
+      })
+      .from(schema.scenarios)
+      .where(eq(schema.scenarios.id, job.scenarioId))
+      .limit(1);
+    const [run] = await db
+      .select({ totalTests: schema.runs.totalTests, passed: schema.runs.passed, failed: schema.runs.failed, skipped: schema.runs.skipped })
+      .from(schema.runs)
+      .where(eq(schema.runs.id, job.runId))
+      .limit(1);
+    if (!scenario || !run) return;
+
+    const runResult = buildFailedRunResult({
+      runId: job.runId,
+      scenarioId: job.scenarioId,
+      scenarioName: scenario.name,
+      severity: scenario.severity,
+      message,
+      ...run,
+    });
+    const appUrl = process.env.APP_URL || process.env.AUTH_URL;
+    const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
+    const reportUrl = baseUrl ? `${baseUrl}/runs/${job.runId}` : undefined;
+    const channelIds = Array.from(
+      new Set([...(scenario.notificationChannelIds ?? []), ...(job.notificationChannelIds ?? [])]),
+    ).filter(isValidUuid);
+
+    await dispatchDbIntegrations({
+      runId: job.runId,
+      scenarioName: scenario.name,
+      runResult,
+      reportUrl,
+      explicitChannelIds: channelIds,
+      scenarioNotifyOn: scenario.notifyOn,
+    });
+    await dispatchCallbackWebhook({
+      callbackUrl: job.callbackUrl,
+      callbackSecret: job.callbackSecret,
+      payload: {
+        run_id: job.runId,
+        scenario_id: job.scenarioId,
+        external_ref: job.externalRef ?? null,
+        status: 'failed',
+        passed: run.passed,
+        failed: run.failed,
+        skipped: run.skipped,
+        total_tests: run.totalTests,
+        duration_ms: null,
+        error: message,
+        report_url: reportUrl ?? null,
+        screenshots: [],
+        findings: [],
+      },
+    });
+  } catch (err) {
+    console.warn(`[job:${job.runId}] Could not report stopped run:`, err instanceof Error ? err.message : err);
   }
 }
 
@@ -269,9 +385,20 @@ function collectRunScreenshots(runScreenshotDir: string, runId: string, baseUrl:
     .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
 }
 
-async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
+async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal): Promise<void> {
   const { runId, scenarioId, callbackUrl, callbackSecret, externalRef, notificationChannelIds } = job.data;
   const db = getDb();
+
+  // The watchdog may have failed or the user cancelled the run while its job waited.
+  const [startingRun] = await db
+    .select({ status: schema.runs.status })
+    .from(schema.runs)
+    .where(eq(schema.runs.id, runId))
+    .limit(1);
+  if (startingRun && startingRun.status !== 'running') {
+    console.log(`[job:${runId}] Skipped: run is already ${startingRun.status}`);
+    return;
+  }
   const screenshotsRoot = process.env.QUALYX_SCREENSHOTS_DIR || '/var/lib/qualyx/screenshots';
   const runScreenshotDir = path.join(screenshotsRoot, runId);
   try {
@@ -364,6 +491,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
   let skippedCount = 0;
 
   const executor = new Executor(config, {
+    signal,
     callbacks: {
       onTestStart(app, rule) {
         console.log(`[job:${runId}] Test starting: ${app.name} / ${rule.name}`);
@@ -396,7 +524,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         await db
           .update(schema.runs)
           .set({ passed: passedCount, failed: failedCount, skipped: skippedCount })
-          .where(eq(schema.runs.id, runId));
+          .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
 
         console.log(`[job:${runId}] Test complete: ${result.appName} / ${result.ruleName} → ${result.status}`);
 
@@ -452,34 +580,17 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         })
         .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
 
-      const nowIso = new Date().toISOString();
-      const crashedResult: RunResult = {
+      const crashedResult = buildFailedRunResult({
         runId,
-        startedAt: nowIso,
-        completedAt: nowIso,
-        duration: 0,
-        totalTests: Math.max(totalTests, 1),
+        scenarioId,
+        scenarioName: scenario.name,
+        severity: scenario.severity,
+        message,
+        totalTests,
         passed: passedCount,
-        failed: Math.max(failedCount, 1),
+        failed: failedCount,
         skipped: skippedCount,
-        environment: 'default',
-        results: [
-          {
-            ruleId: scenarioId,
-            ruleName: scenario.name,
-            appName: scenario.name,
-            status: 'failed',
-            severity: scenario.severity || 'high',
-            startedAt: nowIso,
-            completedAt: nowIso,
-            duration: 0,
-            steps: [],
-            validations: [],
-            error: message,
-            retryCount: 0,
-          },
-        ],
-      };
+      });
 
       await dispatchDbIntegrations({
         runId,
