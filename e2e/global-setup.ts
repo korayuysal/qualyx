@@ -28,6 +28,15 @@ async function resetDatabase() {
   }
 }
 
+async function stopWorker(worker: ChildProcess) {
+  if (worker.exitCode !== null || worker.signalCode !== null) return;
+  const exited = new Promise((resolve) => worker.once('exit', resolve));
+  worker.kill('SIGTERM');
+  const timer = setTimeout(() => worker.kill('SIGKILL'), 10_000); // pg-boss waits for an active job otherwise
+  await exited;
+  clearTimeout(timer);
+}
+
 function startWorker(): Promise<ChildProcess> {
   const worker = spawn(path.join(ROOT, 'node_modules/.bin/tsx'), ['packages/worker/src/index.ts'], {
     cwd: ROOT,
@@ -38,14 +47,21 @@ function startWorker(): Promise<ChildProcess> {
   worker.stdout!.pipe(log);
   worker.stderr!.pipe(log);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Worker did not start within 30s (see test-results/worker.log)')), 30_000);
+    let output = '';
+    const fail = async (message: string) => {
+      clearTimeout(timer);
+      await stopWorker(worker);
+      reject(new Error(`${message} (see test-results/worker.log)`));
+    };
+    const timer = setTimeout(() => void fail('Worker did not start within 30s'), 30_000);
     worker.stdout!.on('data', (chunk: Buffer) => {
-      if (chunk.toString().includes('Schedule tick registered')) {
+      output += chunk.toString();
+      if (output.includes('Schedule tick registered')) {
         clearTimeout(timer);
         resolve(worker);
       }
     });
-    worker.on('exit', (code) => reject(new Error(`Worker exited with code ${code} (see test-results/worker.log)`)));
+    worker.once('exit', (code) => void fail(`Worker exited with code ${code}`));
   });
 }
 
@@ -56,9 +72,5 @@ export default async function globalSetup() {
   const worker = await startWorker();
 
   // Playwright runs the returned function as the global teardown.
-  return async () => {
-    if (worker.exitCode !== null) return;
-    worker.kill('SIGTERM');
-    await new Promise((resolve) => worker.once('exit', resolve));
-  };
+  return () => stopWorker(worker);
 }

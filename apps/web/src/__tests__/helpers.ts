@@ -62,7 +62,7 @@ export const authModule = {
 export const boss = {
   queues: new Set<string>(),
   sent: [] as Array<{ name: string; data: Record<string, unknown>; options: Record<string, unknown> }>,
-  cancelled: [] as string[],
+  cancelled: [] as Array<{ name: string; id: string }>,
   failSend: false,
   reset() {
     this.queues.clear();
@@ -80,12 +80,13 @@ class FakePgBoss {
     boss.queues.add(name);
   }
   async send(name: string, data: Record<string, unknown>, options: Record<string, unknown> = {}) {
-    if (boss.failSend) return null;
+    // Like pg-boss 10: a job for a queue that was never created is dropped.
+    if (boss.failSend || !boss.queues.has(name)) return null;
     boss.sent.push({ name, data, options });
     return (options.id as string) ?? `job-${boss.sent.length}`;
   }
-  async cancel(_name: string, id: string) {
-    boss.cancelled.push(id);
+  async cancel(name: string, id: string) {
+    boss.cancelled.push({ name, id });
   }
   async getJobById() {
     return null;

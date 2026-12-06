@@ -90,7 +90,7 @@ describe('POST /api/runs/[id]/cancel', () => {
 
     expect(res.status).toBe(200);
     expect((await run(runId)).status).toBe('cancelled');
-    expect(boss.cancelled).toEqual([runId]);
+    expect(boss.cancelled).toEqual([{ name: JOB_RUN_SCENARIO, id: runId }]);
   });
 
   it('refuses to cancel a finished run', async () => {

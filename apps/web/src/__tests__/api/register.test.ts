@@ -45,7 +45,9 @@ describe('POST /api/auth/register', () => {
 
     await addInvite('OLD', new Date(Date.now() - 60_000));
     const expired = await register.POST(request('/api/auth/register', { body: { ...account, email: 'd@example.com', inviteCode: 'OLD' } }));
+    expect(expired.status).toBe(400);
     expect((await expired.json()).error).toMatch(/expired/);
+    expect(await state.db.select().from(schema.users)).toHaveLength(1);
   });
 
   it('refuses an email that is already registered', async () => {

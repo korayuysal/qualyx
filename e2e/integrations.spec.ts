@@ -20,7 +20,13 @@ test('an admin connects a Mailosaur inbox and never sees the key again', async (
   expect(await page.content()).not.toContain(API_KEY);
 
   const list = await page.request.get('/api/integrations');
+  expect(list.status()).toBe(200);
+  expect(await list.text()).toContain(serverId);
   expect(await list.text()).not.toContain(API_KEY);
+
+  // Leave no inbox behind for the other specs.
+  const created = ((await list.json()) as Array<{ id: string; type: string }>).filter((i) => i.type === 'mailosaur');
+  for (const { id } of created) expect((await page.request.delete(`/api/integrations/${id}`)).ok()).toBe(true);
 });
 
 test('a member cannot add integrations', async ({ page }) => {

@@ -42,7 +42,11 @@ describe('/api/integrations', () => {
     expect(JSON.parse(decryptSecret(row.configEncrypted, undefined, `${row.id}:mailosaur`))).toEqual(mailosaur.config);
 
     const list = await integrations.GET(request('/api/integrations'));
-    expect(JSON.stringify(await list.json())).not.toContain('msk_live_secret_123');
+    expect(list.status).toBe(200);
+    const items = await list.json();
+    expect(items).toEqual([expect.objectContaining({ id: body.id, type: 'mailosaur' })]);
+    expect(String(items[0].configPreview.api_key)).not.toBe('');
+    expect(JSON.stringify(items)).not.toContain('msk_live_secret_123');
   });
 
   it('refuses a Mailosaur inbox without a key or with a bad server ID', async () => {

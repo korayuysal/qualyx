@@ -39,13 +39,17 @@ test('a failing flow shows the failure', async ({ page }) => {
   await expect(page.getByText('Buy button not found').first()).toBeVisible();
 });
 
-test('a running flow can be cancelled', async ({ page }) => {
+test('a cancelled run stays cancelled when the agent finishes anyway', async ({ page }) => {
   await createAndRun(page, 'Open https://shop.e2e.test and wait for E2E_SLOW results');
   await expect(page.getByText('Running...')).toBeVisible();
 
   await page.getByRole('button', { name: 'Cancel Run' }).click();
-
   await expect(page.getByText('CANCELLED')).toBeVisible();
+
+  // The stand-in still answers "passed" after 8s: the worker must not overwrite the cancellation.
+  const runApi = page.url().replace('/runs/', '/api/v1/qa/runs/');
+  await page.waitForTimeout(10_000);
+  expect((await (await page.request.get(runApi)).json()).status).toBe('cancelled');
   await page.reload();
   await expect(page.getByText('CANCELLED')).toBeVisible();
 });

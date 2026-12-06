@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stand-in for the Claude CLI in E2E runs: the worker spawns it like the real one, so runs finish without AI
-// or a browser session. Markers in the scenario text pick the outcome: E2E_FAIL fails, E2E_SLOW hangs for 15 seconds
-// (long enough to cancel; cancelling does not kill it, so it holds the worker's only slot until then).
+// or a browser session. Markers in the scenario text pick the outcome: E2E_FAIL fails, E2E_SLOW answers "passed"
+// after 8 seconds (long enough to cancel; cancelling does not kill it, so it holds the worker's only slot until then).
 if (process.argv.includes('--version')) {
   console.log('0.0.0 (qualyx e2e stand-in)');
   process.exit(0);
@@ -11,7 +11,7 @@ let prompt = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => (prompt += chunk));
 process.stdin.on('end', async () => {
-  if (prompt.includes('E2E_SLOW')) await new Promise((resolve) => setTimeout(resolve, 15_000));
+  if (prompt.includes('E2E_SLOW')) await new Promise((resolve) => setTimeout(resolve, 8_000));
 
   const now = new Date().toISOString();
   const email = /- Email: (\S+)/.exec(prompt)?.[1];

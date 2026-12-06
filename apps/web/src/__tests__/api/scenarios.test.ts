@@ -119,6 +119,12 @@ describe('/api/scenarios/[id]', () => {
     id = (await res.json()).id;
   });
 
+  it('returns a scenario by id', async () => {
+    const res = await scenario.GET(request(`/api/scenarios/${id}`), params({ id }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id, url: 'https://air.example.com' });
+  });
+
   it('returns 404 for unknown and malformed ids', async () => {
     expect((await scenario.GET(request('/x'), params({ id: 'not-a-uuid' }))).status).toBe(404);
     expect((await scenario.GET(request('/x'), params({ id: crypto.randomUUID() }))).status).toBe(404);
