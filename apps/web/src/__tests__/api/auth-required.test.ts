@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { schema } from '@qualyx/core';
-import { freshDatabase, params, request, signInAs, state } from '../helpers';
+import { WS, freshDatabase, params, request, signInAs, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 vi.mock('@/lib/auth', async () => (await import('../helpers')).authModule);
@@ -40,22 +41,46 @@ const ROUTES: Array<[string, string, () => Promise<Record<string, unknown>>, Rec
   ['POST', '/api/v1/qa/runs', () => import('@/app/api/v1/qa/runs/route')],
   ['GET', '/api/v1/qa/runs/[id]', () => import('@/app/api/v1/qa/runs/[id]/route'), { id: 'ID' }],
   ['GET', '/api/v1/qa/runs/[id]/screenshots/[file]', () => import('@/app/api/v1/qa/runs/[id]/screenshots/[file]/route'), { id: 'ID', file: 'a.png' }],
+  ['GET', '/api/workspaces', () => import('@/app/api/workspaces/route')],
+  ['POST', '/api/workspaces', () => import('@/app/api/workspaces/route')],
+  ['POST', '/api/workspaces/switch', () => import('@/app/api/workspaces/switch/route')],
+  ['POST', '/api/workspaces/join', () => import('@/app/api/workspaces/join/route')],
+  ['GET', '/api/workspaces/members', () => import('@/app/api/workspaces/members/route')],
+  ['PATCH', '/api/workspaces/members/[userId]', () => import('@/app/api/workspaces/members/[userId]/route'), { userId: 'ID' }],
+  ['DELETE', '/api/workspaces/members/[userId]', () => import('@/app/api/workspaces/members/[userId]/route'), { userId: 'ID' }],
+  ['GET', '/api/workspaces/invites', () => import('@/app/api/workspaces/invites/route')],
+  ['POST', '/api/workspaces/invites', () => import('@/app/api/workspaces/invites/route')],
+  ['DELETE', '/api/workspaces/invites/[id]', () => import('@/app/api/workspaces/invites/[id]/route'), { id: 'ID' }],
 ];
 
-// Admin-only routes: a signed-in member gets 403.
-const ADMIN_ONLY = new Set(['POST /api/integrations', 'PATCH /api/integrations/[id]', 'DELETE /api/integrations/[id]', 'POST /api/integrations/[id]/test']);
+// Routes for workspace admins (and creating workspaces, for platform admins): an editor gets 403.
+const ADMIN_ONLY = new Set([
+  'POST /api/integrations',
+  'PATCH /api/integrations/[id]',
+  'DELETE /api/integrations/[id]',
+  'POST /api/integrations/[id]/test',
+  'POST /api/workspaces',
+  'PATCH /api/workspaces/members/[userId]',
+  'DELETE /api/workspaces/members/[userId]',
+  'GET /api/workspaces/invites',
+  'POST /api/workspaces/invites',
+  'DELETE /api/workspaces/invites/[id]',
+]);
 
 describe('API routes refuse unauthenticated requests', () => {
-  let ids: { integration: string; run: string; scenario: string; schedule: string };
+  let ids: { integration: string; run: string; scenario: string; schedule: string; user: string; invite: string };
 
   beforeAll(async () => {
     await freshDatabase();
     // Real rows, so a route without an auth check would find something rather than answer 404.
-    const [scenario] = await state.db.insert(schema.scenarios).values({ name: 'S', prompt: 'p', url: 'https://a.example' }).returning();
-    const [run] = await state.db.insert(schema.runs).values({ scenarioId: scenario.id }).returning();
-    const [schedule] = await state.db.insert(schema.schedules).values({ scenarioId: scenario.id, cronExpression: '0 9 * * *', humanSchedule: 'daily' }).returning();
-    const [integration] = await state.db.insert(schema.integrations).values({ type: 'webhook', name: 'W', configEncrypted: 'x' }).returning();
-    ids = { integration: integration.id, run: run.id, scenario: scenario.id, schedule: schedule.id };
+    const [scenario] = await state.db.insert(schema.scenarios).values({ workspaceId: WS, name: 'S', prompt: 'p', url: 'https://a.example' }).returning();
+    const [run] = await state.db.insert(schema.runs).values({ workspaceId: WS, scenarioId: scenario.id }).returning();
+    const [schedule] = await state.db.insert(schema.schedules).values({ workspaceId: WS, scenarioId: scenario.id, cronExpression: '0 9 * * *', humanSchedule: 'daily' }).returning();
+    const [integration] = await state.db.insert(schema.integrations).values({ workspaceId: WS, type: 'webhook', name: 'W', configEncrypted: 'x' }).returning();
+    const [user] = await state.db.insert(schema.users).values({ email: 'kept@example.com', name: 'Kept', passwordHash: 'x' }).returning();
+    await state.db.insert(schema.workspaceMembers).values({ workspaceId: WS, userId: user.id, role: 'viewer' });
+    const [invite] = await state.db.insert(schema.inviteCodes).values({ code: 'KEEP-ME', workspaceId: WS, role: 'viewer' }).returning();
+    ids = { integration: integration.id, run: run.id, scenario: scenario.id, schedule: schedule.id, user: user.id, invite: invite.id };
   });
 
   beforeEach(() => {
@@ -67,6 +92,8 @@ describe('API routes refuse unauthenticated requests', () => {
     if (route.startsWith('/api/integrations')) return ids.integration;
     if (route.startsWith('/api/scenarios')) return ids.scenario;
     if (route.startsWith('/api/schedules')) return ids.schedule;
+    if (route.startsWith('/api/workspaces/members')) return ids.user;
+    if (route.startsWith('/api/workspaces/invites')) return ids.invite;
     return ids.run;
   }
 
@@ -95,5 +122,9 @@ describe('API routes refuse unauthenticated requests', () => {
     expect(await state.db.select().from(schema.integrations)).toHaveLength(1);
     const [run] = await state.db.select().from(schema.runs);
     expect(run.status).toBe('running');
+    expect(await state.db.select().from(schema.workspaces)).toHaveLength(1);
+    expect(await state.db.select().from(schema.inviteCodes)).toHaveLength(1);
+    const kept = await state.db.select().from(schema.workspaceMembers).where(eq(schema.workspaceMembers.userId, ids.user));
+    expect(kept.map((m) => m.role)).toEqual(['viewer']);
   });
 });

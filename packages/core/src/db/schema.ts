@@ -8,6 +8,7 @@ import {
   index,
   uuid,
   check,
+  primaryKey,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
@@ -38,9 +39,33 @@ export const passwordResetTokens = pgTable('password_reset_tokens', {
   index('idx_password_reset_tokens_user_id').on(table.userId),
 ]);
 
+// ============================================================
+// Workspaces: every scenario, schedule, run, integration and invite belongs to one
+// ============================================================
+
+export const workspaces = pgTable('workspaces', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const workspaceMembers = pgTable('workspace_members', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  role: text('role', { enum: ['admin', 'editor', 'runner', 'viewer'] }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.workspaceId, table.userId] }),
+  index('idx_workspace_members_user_id').on(table.userId),
+]);
+
 export const inviteCodes = pgTable('invite_codes', {
   id: uuid('id').primaryKey().defaultRandom(),
   code: text('code').notNull().unique(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  role: text('role', { enum: ['admin', 'editor', 'runner', 'viewer'] }).notNull().default('editor'),
   createdBy: uuid('created_by').references(() => users.id),
   usedBy: uuid('used_by').references(() => users.id),
   usedAt: timestamp('used_at', { withTimezone: true }),
@@ -54,6 +79,7 @@ export const inviteCodes = pgTable('invite_codes', {
 
 export const scenarios = pgTable('scenarios', {
   id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   description: text('description'),
   prompt: text('prompt'),
@@ -72,6 +98,7 @@ export const scenarios = pgTable('scenarios', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('idx_scenarios_created_by').on(table.createdBy),
+  index('idx_scenarios_workspace_id').on(table.workspaceId),
   check(
     'scenarios_prompt_or_yaml',
     sql`(${table.prompt} IS NOT NULL AND ${table.url} IS NOT NULL) OR ${table.yamlContent} IS NOT NULL`,
@@ -84,6 +111,7 @@ export const scenarios = pgTable('scenarios', {
 
 export const schedules = pgTable('schedules', {
   id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   scenarioId: uuid('scenario_id').notNull().references(() => scenarios.id, { onDelete: 'cascade' }),
   cronExpression: text('cron_expression').notNull(),
   humanSchedule: text('human_schedule'),
@@ -96,6 +124,7 @@ export const schedules = pgTable('schedules', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('idx_schedules_scenario_id').on(table.scenarioId),
+  index('idx_schedules_workspace_id').on(table.workspaceId),
   index('idx_schedules_enabled').on(table.enabled),
 ]);
 
@@ -105,6 +134,7 @@ export const schedules = pgTable('schedules', {
 
 export const runs = pgTable('runs', {
   id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   scenarioId: uuid('scenario_id').references(() => scenarios.id),
   configHash: text('config_hash'),
   status: text('status', { enum: ['running', 'completed', 'failed', 'cancelled'] }).notNull().default('running'),
@@ -122,6 +152,7 @@ export const runs = pgTable('runs', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('idx_runs_scenario_id').on(table.scenarioId),
+  index('idx_runs_workspace_id_started_at').on(table.workspaceId, table.startedAt),
   index('idx_runs_started_at').on(table.startedAt),
   index('idx_runs_status').on(table.status),
 ]);
@@ -159,6 +190,7 @@ export const testResults = pgTable('test_results', {
 
 export const integrations = pgTable('integrations', {
   id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   type: text('type', { enum: ['slack', 'teams', 'telegram', 'email', 'sms', 'webhook', 'mailosaur'] }).notNull(),
   name: text('name').notNull(),
   enabled: boolean('enabled').notNull().default(true),
@@ -174,6 +206,7 @@ export const integrations = pgTable('integrations', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('idx_integrations_type').on(table.type),
+  index('idx_integrations_workspace_id').on(table.workspaceId),
   index('idx_integrations_enabled').on(table.enabled),
 ]);
 

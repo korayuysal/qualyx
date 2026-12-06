@@ -1,9 +1,10 @@
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { isValidUuid } from '@/lib/http';
 import { ScenarioEditor } from './editor';
+import { requirePageWorkspace } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,13 +13,15 @@ export default async function ScenarioDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const access = await requirePageWorkspace();
+  const ws = access.workspace.id;
   const { id } = await params;
   if (!isValidUuid(id)) notFound();
 
   const [scenario] = await db
     .select()
     .from(schema.scenarios)
-    .where(eq(schema.scenarios.id, id))
+    .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, ws)))
     .limit(1);
 
   if (!scenario) notFound();
@@ -38,7 +41,7 @@ export default async function ScenarioDetailPage({
       enabled: schema.integrations.enabled,
     })
     .from(schema.integrations)
-    .where(ne(schema.integrations.type, 'mailosaur'));
+    .where(and(eq(schema.integrations.workspaceId, ws), ne(schema.integrations.type, 'mailosaur')));
 
   const linkedSchedules = await db
     .select()

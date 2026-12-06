@@ -29,6 +29,7 @@ export async function handleScheduleTick(
   const dueSchedules = await db
     .select({
       id: schema.schedules.id,
+      workspaceId: schema.schedules.workspaceId,
       scenarioId: schema.schedules.scenarioId,
       cronExpression: schema.schedules.cronExpression,
       lastRunAt: schema.schedules.lastRunAt,
@@ -77,6 +78,7 @@ export async function handleScheduleTick(
       const [run] = await db
         .insert(schema.runs)
         .values({
+          workspaceId: schedule.workspaceId,
           scenarioId: schedule.scenarioId,
           status: 'running',
           triggeredBy: 'schedule',

@@ -90,6 +90,12 @@ export default function LoginPage() {
           >
             {loading ? 'Signing in...' : 'Sign in'}
           </button>
+          <p className="text-center text-sm text-gray-400">
+            Have an invite code?{' '}
+            <Link href="/register" className="text-blue-400 hover:text-blue-300">
+              Create an account
+            </Link>
+          </p>
         </form>
       </div>
     </div>

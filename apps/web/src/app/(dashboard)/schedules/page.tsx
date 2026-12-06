@@ -3,10 +3,13 @@ import { schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
 import Link from 'next/link';
 import { ScheduleRowActions } from './row-actions';
+import { requirePageWorkspace } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
 export default async function SchedulesPage() {
+  const access = await requirePageWorkspace();
+  const ws = access.workspace.id;
   const schedules = await db
     .select({
       id: schema.schedules.id,
@@ -20,6 +23,7 @@ export default async function SchedulesPage() {
     })
     .from(schema.schedules)
     .innerJoin(schema.scenarios, eq(schema.schedules.scenarioId, schema.scenarios.id))
+    .where(eq(schema.schedules.workspaceId, ws))
     .orderBy(desc(schema.schedules.updatedAt));
 
   return (

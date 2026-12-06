@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import bcryptjs from 'bcryptjs';
 import pg from 'pg';
-import { ADMIN, MEMBER, ROOT, appEnv } from './env';
+import { ADMIN, DEFAULT_WORKSPACE_ID, MEMBER, ROOT, appEnv } from './env';
 
 /** Wipe the throwaway database, apply every migration like the deploy script does, and seed two users. */
 async function resetDatabase() {
@@ -15,12 +15,16 @@ async function resetDatabase() {
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
       await client.query(fs.readFileSync(path.join(dir, file), 'utf8'));
     }
-    for (const [user, role] of [[ADMIN, 'admin'], [MEMBER, 'member']] as const) {
-      await client.query('insert into users (email, name, password_hash, role) values ($1, $2, $3, $4)', [
-        user.email,
-        user.name,
-        await bcryptjs.hash(user.password, 4),
-        role,
+    // Like migration 0005 did for existing users: admins administer the Default workspace, members edit in it.
+    for (const [user, role, workspaceRole] of [[ADMIN, 'admin', 'admin'], [MEMBER, 'member', 'editor']] as const) {
+      const { rows } = await client.query<{ id: string }>(
+        'insert into users (email, name, password_hash, role) values ($1, $2, $3, $4) returning id',
+        [user.email, user.name, await bcryptjs.hash(user.password, 4), role],
+      );
+      await client.query('insert into workspace_members (workspace_id, user_id, role) values ($1, $2, $3)', [
+        DEFAULT_WORKSPACE_ID,
+        rows[0].id,
+        workspaceRole,
       ]);
     }
   } finally {

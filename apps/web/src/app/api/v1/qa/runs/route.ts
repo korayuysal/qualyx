@@ -2,10 +2,10 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { enqueueRun } from '@/lib/queue';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { HttpUrlSchema, HttpsUrlSchema, compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
-import { desc } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 
 const CreateQaRunSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
@@ -20,14 +20,14 @@ const CreateQaRunSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized (provide Bearer QUALYX_API_KEY or session)' }, { status: 401 });
-  }
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const rows = await db
     .select()
     .from(schema.runs)
+    .where(eq(schema.runs.workspaceId, access.workspace.id))
     .orderBy(desc(schema.runs.startedAt))
     .limit(25);
 
@@ -49,10 +49,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized (provide Bearer QUALYX_API_KEY or session)' }, { status: 401 });
-  }
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody(request);
   if (!bodyRes.ok) return bodyRes.response;
@@ -89,6 +88,7 @@ export async function POST(request: Request) {
   const [scenario] = await db
     .insert(schema.scenarios)
     .values({
+      workspaceId: access.workspace.id,
       name: scenarioName,
       description: parsed.external_ref ? `Agentic QA run (${parsed.external_ref})` : compiled.summary,
       url: parsed.url,
@@ -98,19 +98,20 @@ export async function POST(request: Request) {
       validationsJson: validations,
       notificationChannelIds: parsed.notification_channel_ids ?? [],
       notifyOn: compiled.notifyOn,
-      createdBy: identity.userId ?? null,
-      updatedBy: identity.userId ?? null,
+      createdBy: access.userId ?? null,
+      updatedBy: access.userId ?? null,
     })
     .returning();
 
   const [run] = await db
     .insert(schema.runs)
     .values({
+      workspaceId: access.workspace.id,
       scenarioId: scenario.id,
       status: 'running',
       environment: parsed.environment || 'preview',
       triggeredBy: 'api',
-      triggeredByUser: identity.userId ?? null,
+      triggeredByUser: access.userId ?? null,
       resultJson: {
         _meta: {
           external_ref: parsed.external_ref || null,

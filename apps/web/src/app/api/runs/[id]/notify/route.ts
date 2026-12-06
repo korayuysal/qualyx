@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import {
@@ -8,7 +8,7 @@ import {
   dispatchStoredIntegration,
   type RunResult,
 } from '@qualyx/core';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 function extractExecutionError(resultJson: unknown): string | undefined {
   if (resultJson && typeof resultJson === 'object' && 'error' in resultJson) {
@@ -22,13 +22,9 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  if (!isAdminIdentity(identity)) {
-    return NextResponse.json({ error: 'Admin role required to dispatch run notifications' }, { status: 403 });
-  }
+  const gate = await requireWorkspace(request, 'run');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) {
@@ -46,14 +42,14 @@ export async function POST(
   const [run] = await db
     .select()
     .from(schema.runs)
-    .where(eq(schema.runs.id, id))
+    .where(and(eq(schema.runs.id, id), eq(schema.runs.workspaceId, access.workspace.id)))
     .limit(1);
   if (!run) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
 
   const [integration] = await db
     .select()
     .from(schema.integrations)
-    .where(eq(schema.integrations.id, integrationId))
+    .where(and(eq(schema.integrations.id, integrationId), eq(schema.integrations.workspaceId, access.workspace.id)))
     .limit(1);
   if (!integration) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
 

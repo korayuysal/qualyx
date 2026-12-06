@@ -1,24 +1,25 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { validateCron, computeNextRunAt } from '@/lib/cron';
 import { isPlainObject, isValidUuid, parseJsonBody } from '@/lib/http';
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const [schedule] = await db
     .select()
     .from(schema.schedules)
-    .where(eq(schema.schedules.id, id))
+    .where(and(eq(schema.schedules.id, id), eq(schema.schedules.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!schedule) {
@@ -32,8 +33,9 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -68,7 +70,7 @@ export async function PATCH(
   const [updated] = await db
     .update(schema.schedules)
     .set(patch)
-    .where(eq(schema.schedules.id, id))
+    .where(and(eq(schema.schedules.id, id), eq(schema.schedules.workspaceId, access.workspace.id)))
     .returning();
 
   if (!updated) {
@@ -79,15 +81,20 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  await db.delete(schema.schedules).where(eq(schema.schedules.id, id));
+  const deleted = await db
+    .delete(schema.schedules)
+    .where(and(eq(schema.schedules.id, id), eq(schema.schedules.workspaceId, access.workspace.id)))
+    .returning({ id: schema.schedules.id });
+  if (deleted.length === 0) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   return NextResponse.json({ success: true });
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { generateTestData, schema } from '@qualyx/core';
-import { freshDatabase, params, request, signInAs, state } from '../helpers';
+import { WS, freshDatabase, params, request, signInAs, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 vi.mock('@/lib/auth', async () => (await import('../helpers')).authModule);
@@ -12,11 +12,11 @@ const testData = generateTestData({ seed: 'report', refDate: new Date('2026-12-0
 async function addFinishedRun() {
   const [scenario] = await state.db
     .insert(schema.scenarios)
-    .values({ name: 'Checkout', prompt: 'Buy a shirt', url: 'https://shop.example.com' })
+    .values({ workspaceId: WS, name: 'Checkout', prompt: 'Buy a shirt', url: 'https://shop.example.com' })
     .returning();
   const [run] = await state.db
     .insert(schema.runs)
-    .values({ scenarioId: scenario.id, status: 'completed', totalTests: 1, passed: 1, completedAt: new Date() })
+    .values({ workspaceId: WS, scenarioId: scenario.id, status: 'completed', totalTests: 1, passed: 1, completedAt: new Date() })
     .returning();
   await state.db.insert(schema.testResults).values({
     runId: run.id,

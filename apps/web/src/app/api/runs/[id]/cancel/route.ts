@@ -1,17 +1,18 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { db } from '@/lib/db';
 import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
 import { isValidUuid } from '@/lib/http';
 import { schema } from '@qualyx/core';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'run');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id: runId } = await params;
   if (!isValidUuid(runId)) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
@@ -20,7 +21,7 @@ export async function POST(
   const [run] = await db
     .select({ status: schema.runs.status })
     .from(schema.runs)
-    .where(eq(schema.runs.id, runId))
+    .where(and(eq(schema.runs.id, runId), eq(schema.runs.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!run) {

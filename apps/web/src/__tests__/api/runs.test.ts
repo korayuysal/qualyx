@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema, JOB_RUN_SCENARIO, RUN_QUEUE_OPTIONS } from '@qualyx/core';
-import { boss, freshDatabase, params, request, signInAs, state } from '../helpers';
+import { WS, boss, freshDatabase, params, request, signInAs, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 vi.mock('@/lib/auth', async () => (await import('../helpers')).authModule);
@@ -13,7 +13,7 @@ const cancel = await import('@/app/api/runs/[id]/cancel/route');
 async function addScenario() {
   const [row] = await state.db
     .insert(schema.scenarios)
-    .values({ name: 'Checkout', prompt: 'Buy a shirt', url: 'https://shop.example.com' })
+    .values({ workspaceId: WS, name: 'Checkout', prompt: 'Buy a shirt', url: 'https://shop.example.com' })
     .returning();
   return row;
 }
@@ -96,7 +96,7 @@ describe('POST /api/runs/[id]/cancel', () => {
   it('refuses to cancel a finished run', async () => {
     await signInAs();
     const scenario = await addScenario();
-    const [done] = await state.db.insert(schema.runs).values({ scenarioId: scenario.id, status: 'completed' }).returning();
+    const [done] = await state.db.insert(schema.runs).values({ workspaceId: WS, scenarioId: scenario.id, status: 'completed' }).returning();
 
     const res = await cancel.POST(request('/x', { method: 'POST' }), params({ id: done.id }));
 

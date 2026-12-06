@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { isAdminIdentity, verifyApiOrSession, getScreenshotsRoot } from '@/lib/api-auth';
+import { getScreenshotsRoot } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { enqueueRun, getBoss } from '@/lib/queue';
@@ -15,7 +16,9 @@ import {
   dispatchStoredIntegration,
   enqueueRunJob,
   parseNaturalSchedule,
+  roleAllows,
   schema,
+  type WorkspacePermission,
   type RunResult,
 } from '@qualyx/core';
 import { and, asc, desc, eq, ne } from 'drizzle-orm';
@@ -134,14 +137,28 @@ function extractExecutionError(resultJson: unknown): string | undefined {
   return undefined;
 }
 
+// Tools not listed only read.
+const TOOL_PERMISSIONS: Record<string, WorkspacePermission> = {
+  'qualyx.create_qa_flow': 'edit',
+  'qualyx.run_qa_test': 'edit',
+  'qualyx.schedule_qa_flow': 'edit',
+  'qualyx.send_run_report': 'run',
+};
+
 export async function POST(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) {
+    const status = gate.response.status;
+    const message =
+      status === 401
+        ? 'Unauthorized: Bearer QUALYX_API_KEY required'
+        : ((await gate.response.json()) as { error: string }).error;
     return NextResponse.json(
-      { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized: Bearer QUALYX_API_KEY required' } },
-      { status: 401 },
+      { jsonrpc: '2.0', id: null, error: { code: status === 401 ? -32001 : -32003, message } },
+      { status },
     );
   }
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody<{
     id?: string | number | null;
@@ -180,6 +197,13 @@ export async function POST(request: Request) {
   if (method === 'tools/call') {
     const toolName = String(params.name || '');
     const args = (params.arguments || {}) as Record<string, unknown>;
+    if (!roleAllows(access.role, TOOL_PERMISSIONS[toolName] ?? 'read')) {
+      return NextResponse.json({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32003, message: `Your role in this workspace (${access.role}) cannot use ${toolName}` },
+      });
+    }
 
     if (toolName === 'qualyx.create_qa_flow') {
       const brief = String(args.brief || '').trim();
@@ -224,7 +248,13 @@ export async function POST(request: Request) {
       const enabledIntegrations = await db
         .select()
         .from(schema.integrations)
-        .where(and(eq(schema.integrations.enabled, true), ne(schema.integrations.type, 'mailosaur')));
+        .where(
+          and(
+            eq(schema.integrations.workspaceId, access.workspace.id),
+            eq(schema.integrations.enabled, true),
+            ne(schema.integrations.type, 'mailosaur'),
+          ),
+        );
       const matchedIds = new Set<string>();
       for (const chType of compiled.notificationChannels) {
         for (const row of enabledIntegrations) {
@@ -247,6 +277,7 @@ export async function POST(request: Request) {
         const [sc] = await tx
           .insert(schema.scenarios)
           .values({
+            workspaceId: access.workspace.id,
             name: compiled.name,
             description: compiled.summary,
             prompt: compiled.prompt,
@@ -266,6 +297,7 @@ export async function POST(request: Request) {
           const [sched] = await tx
             .insert(schema.schedules)
             .values({
+              workspaceId: access.workspace.id,
               scenarioId: sc.id,
               cronExpression: validSchedule.cronExpression,
               humanSchedule: validSchedule.humanLabel,
@@ -281,7 +313,7 @@ export async function POST(request: Request) {
         if (args.run_now === true) {
           const [run] = await tx
             .insert(schema.runs)
-            .values({ scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
+            .values({ workspaceId: access.workspace.id, scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
             .returning();
           createdRunId = run.id;
         }
@@ -378,6 +410,7 @@ export async function POST(request: Request) {
         const [sc] = await tx
           .insert(schema.scenarios)
           .values({
+            workspaceId: access.workspace.id,
             name,
             url,
             prompt,
@@ -390,7 +423,7 @@ export async function POST(request: Request) {
 
         const [r] = await tx
           .insert(schema.runs)
-          .values({ scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
+          .values({ workspaceId: access.workspace.id, scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
           .returning();
 
         return { scenario: sc, run: r };
@@ -436,7 +469,7 @@ export async function POST(request: Request) {
       const [existingScenario] = await db
         .select({ id: schema.scenarios.id })
         .from(schema.scenarios)
-        .where(eq(schema.scenarios.id, scenarioId))
+        .where(and(eq(schema.scenarios.id, scenarioId), eq(schema.scenarios.workspaceId, access.workspace.id)))
         .limit(1);
       if (!existingScenario) {
         return NextResponse.json({
@@ -472,6 +505,7 @@ export async function POST(request: Request) {
       const [created] = await db
         .insert(schema.schedules)
         .values({
+          workspaceId: access.workspace.id,
           scenarioId,
           cronExpression: cron,
           humanSchedule: parsed?.humanLabel ?? cron,
@@ -505,7 +539,11 @@ export async function POST(request: Request) {
       if (!isValidUuid(runId)) {
         return NextResponse.json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Valid run_id UUID required' } });
       }
-      const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId)).limit(1);
+      const [run] = await db
+        .select()
+        .from(schema.runs)
+        .where(and(eq(schema.runs.id, runId), eq(schema.runs.workspaceId, access.workspace.id)))
+        .limit(1);
       if (!run) {
         return NextResponse.json({ jsonrpc: '2.0', id, error: { code: -32004, message: 'Run not found' } });
       }
@@ -581,6 +619,7 @@ export async function POST(request: Request) {
         })
         .from(schema.runs)
         .leftJoin(schema.scenarios, eq(schema.runs.scenarioId, schema.scenarios.id))
+        .where(eq(schema.runs.workspaceId, access.workspace.id))
         .orderBy(desc(schema.runs.startedAt))
         .limit(10);
 
@@ -613,6 +652,7 @@ export async function POST(request: Request) {
       const rows = await db
         .select()
         .from(schema.integrations)
+        .where(eq(schema.integrations.workspaceId, access.workspace.id))
         .orderBy(desc(schema.integrations.updatedAt));
       return NextResponse.json({
         jsonrpc: '2.0',
@@ -639,13 +679,6 @@ export async function POST(request: Request) {
     }
 
     if (toolName === 'qualyx.send_run_report') {
-      if (!isAdminIdentity(identity)) {
-        return NextResponse.json({
-          jsonrpc: '2.0',
-          id,
-          error: { code: -32003, message: 'Admin role or API key required' },
-        });
-      }
       const runId = String(args.run_id || '');
       const integrationId = String(args.integration_id || '');
       if (!isValidUuid(runId) || !isValidUuid(integrationId)) {
@@ -656,11 +689,15 @@ export async function POST(request: Request) {
         });
       }
 
-      const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, runId)).limit(1);
+      const [run] = await db
+        .select()
+        .from(schema.runs)
+        .where(and(eq(schema.runs.id, runId), eq(schema.runs.workspaceId, access.workspace.id)))
+        .limit(1);
       const [integration] = await db
         .select()
         .from(schema.integrations)
-        .where(eq(schema.integrations.id, integrationId))
+        .where(and(eq(schema.integrations.id, integrationId), eq(schema.integrations.workspaceId, access.workspace.id)))
         .limit(1);
 
       if (!run || !integration) {

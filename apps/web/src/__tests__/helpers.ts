@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { schema } from '@qualyx/core';
+import { DEFAULT_WORKSPACE_ID, schema, type WorkspaceRole } from '@qualyx/core';
 import type { db as AppDb } from '@/lib/db';
 
 /**
@@ -97,15 +97,36 @@ export const pgBossModule = { default: FakePgBoss };
 
 let userCounter = 0;
 
-/** Insert a user and make the next requests come from their session. */
-export async function signInAs(role: 'admin' | 'member' = 'member') {
+/** The workspace migration 0005 creates; test rows go here unless a test says otherwise. */
+export const WS = DEFAULT_WORKSPACE_ID;
+
+/**
+ * Insert a user and make the next requests come from their session. Platform admins join the default
+ * workspace as admin and members as editor, like the migration does, unless `workspaces` says otherwise.
+ */
+export async function signInAs(
+  role: 'admin' | 'member' = 'member',
+  workspaces: Record<string, WorkspaceRole> = { [WS]: role === 'admin' ? 'admin' : 'editor' },
+) {
   userCounter++;
   const [user] = await state.db
     .insert(schema.users)
     .values({ email: `user${userCounter}@example.com`, name: `User ${userCounter}`, passwordHash: 'x', role })
     .returning();
+  for (const [workspaceId, workspaceRole] of Object.entries(workspaces)) {
+    await state.db.insert(schema.workspaceMembers).values({ workspaceId, userId: user.id, role: workspaceRole });
+  }
   state.session = { user: { id: user.id, email: user.email, name: user.name, role } };
   return user;
+}
+
+/** Another workspace, for checking that nothing leaks across. */
+export async function addWorkspace(name = 'Other team') {
+  const [workspace] = await state.db
+    .insert(schema.workspaces)
+    .values({ name, slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-') })
+    .returning();
+  return workspace;
 }
 
 export function request(

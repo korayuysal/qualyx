@@ -1,14 +1,18 @@
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { desc } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import Link from 'next/link';
+import { requirePageWorkspace } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
 export default async function ScenariosPage() {
+  const access = await requirePageWorkspace();
+  const ws = access.workspace.id;
   const scenarios = await db
     .select()
     .from(schema.scenarios)
+    .where(eq(schema.scenarios.workspaceId, ws))
     .orderBy(desc(schema.scenarios.updatedAt));
 
   return (

@@ -1,24 +1,27 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { schema, deriveScenarioName, PromptScenarioBodySchema } from '@qualyx/core';
 import { parse as parseYaml } from 'yaml';
+import { eq } from 'drizzle-orm';
 
 const ChannelIdsSchema = z.array(z.string().uuid()).max(20);
 
 export async function GET(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
-  const scenarios = await db.select().from(schema.scenarios);
+  const scenarios = await db.select().from(schema.scenarios).where(eq(schema.scenarios.workspaceId, access.workspace.id));
   return NextResponse.json(scenarios);
 }
 
 export async function POST(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody<Record<string, unknown>>(request);
   if (!bodyRes.ok) return bodyRes.response;
@@ -57,6 +60,7 @@ export async function POST(request: Request) {
     const [scenario] = await db
       .insert(schema.scenarios)
       .values({
+        workspaceId: access.workspace.id,
         name: finalName,
         description: description || null,
         prompt,
@@ -74,8 +78,8 @@ export async function POST(request: Request) {
             : 'failure',
         testDataEnabled: body.testDataEnabled === true,
         paymentTestMode: body.paymentTestMode === true,
-        createdBy: identity.userId ?? null,
-        updatedBy: identity.userId ?? null,
+        createdBy: access.userId ?? null,
+        updatedBy: access.userId ?? null,
       })
       .returning();
 
@@ -101,6 +105,7 @@ export async function POST(request: Request) {
     const [scenario] = await db
       .insert(schema.scenarios)
       .values({
+        workspaceId: access.workspace.id,
         name,
         description: description || null,
         yamlContent,
@@ -109,8 +114,8 @@ export async function POST(request: Request) {
           typeof body.notifyOn === 'string' && ['failure', 'always', 'success'].includes(body.notifyOn)
             ? (body.notifyOn as 'failure' | 'always' | 'success')
             : 'failure',
-        createdBy: identity.userId ?? null,
-        updatedBy: identity.userId ?? null,
+        createdBy: access.userId ?? null,
+        updatedBy: access.userId ?? null,
       })
       .returning();
 

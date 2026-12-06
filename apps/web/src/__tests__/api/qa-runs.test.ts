@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { schema, JOB_RUN_SCENARIO } from '@qualyx/core';
-import { boss, freshDatabase, params, request, signInAs, state } from '../helpers';
+import { WS, boss, freshDatabase, params, request, signInAs, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 vi.mock('@/lib/auth', async () => (await import('../helpers')).authModule);
@@ -85,8 +85,8 @@ describe('run status and screenshots', () => {
   });
 
   async function addRun() {
-    const [scenario] = await state.db.insert(schema.scenarios).values({ name: 'S', prompt: 'p', url: 'https://a.example' }).returning();
-    const [run] = await state.db.insert(schema.runs).values({ scenarioId: scenario.id }).returning();
+    const [scenario] = await state.db.insert(schema.scenarios).values({ workspaceId: WS, name: 'S', prompt: 'p', url: 'https://a.example' }).returning();
+    const [run] = await state.db.insert(schema.runs).values({ workspaceId: WS, scenarioId: scenario.id }).returning();
     return run;
   }
 

@@ -8,6 +8,8 @@ export const BASE_URL = `http://localhost:${WEB_PORT}`;
 
 export const ADMIN = { email: 'admin@e2e.test', password: 'e2e-admin-password', name: 'E2E Admin' };
 export const MEMBER = { email: 'member@e2e.test', password: 'e2e-member-password', name: 'E2E Member' };
+/** Created by migration 0005. */
+export const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
 
 const DATABASE_URL = process.env.E2E_DATABASE_URL ?? 'postgres://qualyx:qualyx@127.0.0.1:55432/qualyx_e2e_test';
 
