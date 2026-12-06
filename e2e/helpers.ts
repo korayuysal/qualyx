@@ -4,7 +4,7 @@ export async function signIn(page: Page, user: { email: string; password: string
   await page.goto('/login');
   await page.getByLabel('Email').fill(user.email);
   await page.getByLabel('Password').fill(user.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   // The login page navigates client-side and then refreshes: let both finish before the test navigates on.
   await page.waitForURL((url) => url.pathname === '/');
   await page.waitForLoadState('networkidle');

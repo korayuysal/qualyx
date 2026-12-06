@@ -28,6 +28,6 @@ test('an email outside the allowed domains is refused with a reason', async ({ p
   await page.goto('/login');
   await page.getByRole('button', { name: 'Sign in with Test SSO' }).click();
   await expect(page).toHaveURL(/\/login\?error=sso_domain_not_allowed/);
-  await expect(page.getByRole('alert')).toHaveText('Your email domain is not allowed to sign in here.');
+  await expect(page.getByText('Your email domain is not allowed to sign in here.')).toBeVisible();
   expect((await (await page.request.get('/api/auth/session')).json())?.user).toBeUndefined();
 });

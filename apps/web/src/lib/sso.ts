@@ -1,7 +1,8 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { isWorkspaceRole, recordAudit, schema, type AuditActor, type WorkspaceRole } from '@qualyx/core';
 import { db } from '@/lib/db';
-import { isUniqueViolation } from '@/lib/workspace';
+// Not from ./workspace: that imports auth, which imports this module.
+import { isUniqueViolation } from '@/lib/db-errors';
 
 /** Provider id in Auth.js and in user_identities. */
 export const SSO_PROVIDER = 'oidc';
