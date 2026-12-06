@@ -20,13 +20,27 @@ export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   email: text('email').notNull().unique(),
   name: text('name').notNull(),
-  passwordHash: text('password_hash').notNull(),
+  // Null for users who only sign in through SSO.
+  passwordHash: text('password_hash'),
   role: text('role', { enum: ['admin', 'member'] }).notNull().default('member'),
   // Sessions issued before this are rejected, so a password reset signs out every other device.
   passwordChangedAt: timestamp('password_changed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** SSO accounts (migration 0007), linked to a user by the identity provider's subject. */
+export const userIdentities = pgTable('user_identities', {
+  provider: text('provider').notNull(),
+  subject: text('subject').notNull(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  email: text('email'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.provider, table.subject] }),
+  index('idx_user_identities_user_id').on(table.userId),
+]);
 
 export const passwordResetTokens = pgTable('password_reset_tokens', {
   id: uuid('id').primaryKey().defaultRandom(),

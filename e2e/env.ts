@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_ISSUER } from './oidc-provider';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const WEB_PORT = 3100;
@@ -28,4 +29,10 @@ export const appEnv: Record<string, string> = {
   QUALYX_ENCRYPTION_KEY: 'e2e-encryption-key-not-for-production',
   QUALYX_SCREENSHOTS_DIR: path.join(os.tmpdir(), 'qualyx-e2e-screenshots'),
   NEXT_TELEMETRY_DISABLED: '1',
+  // SSO against the stand-in provider in e2e/oidc-provider.ts.
+  OIDC_ISSUER,
+  OIDC_CLIENT_ID,
+  OIDC_CLIENT_SECRET,
+  OIDC_DISPLAY_NAME: 'Test SSO',
+  OIDC_ALLOWED_DOMAINS: 'e2e.test',
 };

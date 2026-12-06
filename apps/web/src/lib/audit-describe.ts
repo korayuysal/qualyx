@@ -28,7 +28,8 @@ export function describeAuditEvent(action: string, metadata: Record<string, unkn
     case 'invite.revoke': return 'Withdrew an invite';
     case 'workspace.create': return `Created workspace${quoted('name')}`;
     case 'user.register': return `Signed up as ${str('role')}`;
-    case 'user.login': return 'Signed in';
+    case 'user.login': return str('method') === 'sso' ? 'Signed in with SSO' : 'Signed in';
+    case 'user.sso_linked': return 'Linked a single sign-on account';
     case 'user.login_failed': return str('email') ? `Failed sign-in for ${str('email')}` : 'Failed sign-in';
     case 'user.password_reset_requested': return 'Asked for a password reset link';
     case 'user.password_changed': return 'Changed password with a reset link';

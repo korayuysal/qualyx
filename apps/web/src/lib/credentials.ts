@@ -31,7 +31,8 @@ export async function authorizeCredentials(credentials: Partial<Record<string, u
   const ip = request instanceof Request ? clientIp(request) : null;
 
   const [user] = await db.select().from(schema.users).where(eq(schema.users.email, email)).limit(1);
-  const valid = user ? await bcryptjs.compare(String(credentials.password), user.passwordHash) : false;
+  // SSO-only users have no password.
+  const valid = user?.passwordHash ? await bcryptjs.compare(String(credentials.password), user.passwordHash) : false;
   await logSignIn(valid, user?.id ?? null, ip);
   if (!user || !valid) return null;
 
