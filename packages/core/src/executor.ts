@@ -12,6 +12,7 @@ import type {
 import { getApp, getRule, getEnvironmentUrl, getAppSetup } from './config-loader.js';
 import { buildExecutionPrompt, buildDryRunPrompt } from './prompt-builder.js';
 import { runClaude, isClaudeAvailable } from './claude-runner.js';
+import { generateTestData, mailosaurEmailDomain, redactSecrets, type TestDataSet } from './test-data.js';
 import {
   shouldRetry,
   buildRetryContext,
@@ -45,6 +46,7 @@ export class Executor {
   private callbacks: ExecutorCallbacks;
   private setupCompleted: Map<string, boolean>;
   private setupErrors: Map<string, string>;
+  private runId: string = randomUUID();
 
   constructor(config: QualyxConfig, options: ExecutorOptions = {}) {
     this.config = config;
@@ -68,7 +70,8 @@ export class Executor {
       }
     }
 
-    const runId = randomUUID();
+    this.runId = randomUUID();
+    const runId = this.runId;
     const startedAt = new Date().toISOString();
 
     // Get tests to run based on filters
@@ -269,6 +272,7 @@ export class Executor {
       dryRun: this.options.dryRun,
       headless: !this.options.headed,
       signal: this.options.signal,
+      env: this.claudeEnv(),
     });
 
     // Retry loop
@@ -283,6 +287,10 @@ export class Executor {
 
       // Build enhanced context with failure information
       lastContext = buildRetryContext(lastContext, result, retryCount);
+      // A failed attempt may already have registered this email or booked with these names.
+      if (lastContext.testData) {
+        lastContext = { ...lastContext, testData: this.buildTestData(app, rule, retryCount) };
+      }
 
       // Execute with enhanced context
       const retryPrompt = buildExecutionPrompt(lastContext);
@@ -291,6 +299,7 @@ export class Executor {
         dryRun: this.options.dryRun,
         headless: !this.options.headed,
         signal: this.options.signal,
+        env: this.claudeEnv(),
       });
     }
 
@@ -306,11 +315,13 @@ export class Executor {
       startedAt,
       completedAt,
       duration,
-      steps: result.steps,
-      validations: result.validations,
-      error: result.error,
+      ...redactSecrets(
+        { steps: result.steps, validations: result.validations, error: result.error },
+        [this.config.integrations?.mailosaur?.api_key ?? ''], // the server ID is not secret
+      ),
       screenshot: result.screenshot,
       retryCount,
+      ...(lastContext.testData ? { testData: lastContext.testData } : {}),
     };
 
     // Notify test complete
@@ -330,7 +341,23 @@ export class Executor {
       credentials: this.resolveCredentials(app),
       collectMetrics: this.options.collectMetrics,
       mailosaur: this.config.integrations?.mailosaur,
+      testData: rule.generate_test_data ? this.buildTestData(app, rule, 0) : undefined,
     };
+  }
+
+  private buildTestData(app: App, rule: Rule, attempt: number): TestDataSet {
+    const mailosaur = this.config.integrations?.mailosaur;
+    return generateTestData({
+      seed: `${this.runId}:${app.name}:${rule.id}:${attempt}`,
+      locale: app.locale,
+      emailDomain: mailosaur ? mailosaurEmailDomain(mailosaur.server_id) : undefined,
+    });
+  }
+
+  /** Secrets the agent may use but that must stay out of the prompt (and so out of logs and reports). */
+  private claudeEnv(): Record<string, string> {
+    const mailosaur = this.config.integrations?.mailosaur;
+    return mailosaur ? { MAILOSAUR_API_KEY: mailosaur.api_key, MAILOSAUR_SERVER_ID: mailosaur.server_id } : {};
   }
 
   /**
@@ -383,6 +410,7 @@ export class Executor {
         dryRun: this.options.dryRun,
         headless: !this.options.headed,
         signal: this.options.signal,
+        env: this.claudeEnv(),
       });
 
       if (result.status === 'passed') {

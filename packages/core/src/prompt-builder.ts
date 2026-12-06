@@ -16,7 +16,8 @@ let promptTemplate: Handlebars.TemplateDelegate | null = null;
 function getPromptTemplate(): Handlebars.TemplateDelegate {
   if (!promptTemplate) {
     const templateSource = readFileSync(templatePath, 'utf-8');
-    promptTemplate = Handlebars.compile(templateSource);
+    // The prompt is Markdown for an agent, not HTML: escaping would turn O'Brien into O&#x27;Brien.
+    promptTemplate = Handlebars.compile(templateSource, { noEscape: true });
   }
   return promptTemplate;
 }
@@ -101,6 +102,8 @@ export function buildPrompt(context: PromptContext): string {
     previousAttempt: context.previousAttempt,
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
+    testData: context.testData,
+    paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: true })
       : undefined,
@@ -127,6 +130,8 @@ export function buildExecutionPrompt(context: PromptContext): string {
     previousAttempt: context.previousAttempt,
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
+    testData: context.testData,
+    paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: false })
       : undefined,

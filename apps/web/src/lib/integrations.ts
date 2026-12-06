@@ -118,6 +118,12 @@ export function normalizeChannelConfig(
         ...(typeof raw.secret === 'string' && raw.secret ? { secret: raw.secret } : {}),
       };
 
+    case 'mailosaur':
+      return {
+        api_key: typeof raw.api_key === 'string' ? raw.api_key.trim() : '',
+        server_id: typeof raw.server_id === 'string' ? raw.server_id.trim() : '',
+      };
+
     default:
       return {};
   }
@@ -209,6 +215,13 @@ export async function validateChannelConfig(
       }
       return null;
     }
+
+    case 'mailosaur':
+      if (!config.api_key) return 'Mailosaur requires an API key';
+      if (!/^[a-z0-9]{4,32}$/i.test(String(config.server_id || ''))) {
+        return 'Mailosaur requires a server ID (letters and digits, from the server settings)';
+      }
+      return null;
 
     default:
       return 'Unsupported integration type';

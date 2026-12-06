@@ -13,7 +13,7 @@ import { desc } from 'drizzle-orm';
 import { normalizeChannelConfig, validateChannelConfig } from '@/lib/integrations';
 
 const CreateIntegrationSchema = z.object({
-  type: z.enum(['slack', 'teams', 'telegram', 'email', 'sms', 'webhook']),
+  type: z.enum(['slack', 'teams', 'telegram', 'email', 'sms', 'webhook', 'mailosaur']),
   name: z.string().trim().min(1).max(120),
   enabled: z.boolean().default(true),
   isDefault: z.boolean().default(false),

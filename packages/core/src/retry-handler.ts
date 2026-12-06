@@ -99,9 +99,9 @@ export function analyzeFailure(result: ClaudeResponse): FailureAnalysis {
   }
 
   // Check for specific validation failures
-  if (result.validations.some((v) => !v.passed)) {
+  if (result.validations.some((v) => !v.passed && !v.skipped)) {
     analysis.failedValidations = result.validations
-      .filter((v) => !v.passed)
+      .filter((v) => !v.passed && !v.skipped)
       .map((v) => v.validation);
   }
 

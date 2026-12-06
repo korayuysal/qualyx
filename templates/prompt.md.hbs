@@ -41,7 +41,65 @@ Authorization: Basic <base64(api_key + ":")>
 Body: { "sentTo": "<inbox>", "subject": "<optional>", "body": "<optional>" }
 ```
 
-Use this only when a test step requires verifying an app-sent email or SMS. Do not poll forever — respect the step's timeout.
+Use this only when a test step requires verifying an app-sent email or SMS (sign-up confirmation, one-time code,
+order or booking confirmation). Search with "sentTo" set to the address you entered in the form; messages can
+take up to a minute to arrive, so retry a few times, but do not poll forever — respect the step's timeout.
+{{#if testData}}
+All generated test data emails use this server's domain (`{{mailosaur.serverId}}.mailosaur.net`), so the app's emails to them arrive here.
+{{/if}}
+{{/if}}
+
+{{#if testData}}
+## Test Data
+
+Use this generated data whenever a form asks for personal, contact, address, traveler or passenger details.
+Never invent other personal data and never use real people's data. Use the customer first (for the
+account, contact and billing details), then the adults in order, then the children in order, as the
+site asks for more people.
+
+**Customer:** {{testData.customer.firstName}} {{testData.customer.lastName}}
+- Email: {{testData.customer.email}}
+- Phone: {{testData.customer.phone}}
+- Birth date: {{testData.customer.birthDate}} · Gender: {{testData.customer.gender}} · Nationality: {{testData.customer.nationality}}
+- Passport: {{testData.customer.passport.number}} (expires {{testData.customer.passport.expiryDate}})
+- Address: {{testData.customer.address.street}}, {{testData.customer.address.postalCode}} {{testData.customer.address.city}}, {{testData.customer.address.country}}
+
+{{#each testData.adults}}
+**Adult {{stepNumber @index}}:** {{firstName}} {{lastName}} · {{email}} · {{phone}} · born {{birthDate}} · {{gender}} · {{nationality}} · passport {{passport.number}} (expires {{passport.expiryDate}})
+{{/each}}
+{{#each testData.children}}
+**Child {{stepNumber @index}}:** {{firstName}} {{lastName}} · born {{birthDate}} · {{gender}} · {{nationality}} · passport {{passport.number}} (expires {{passport.expiryDate}})
+{{/each}}
+
+If a field needs a value not listed here (e.g. a company or seat preference), pick something plainly fake.
+{{/if}}
+
+## Payments
+
+{{#if paymentTestMode}}
+This site's payments run in **test mode**. When a step requires paying, you may complete the payment,
+but only with one of these published test cards (they never charge anyone):
+{{#if testData}}
+{{#each testData.cards}}
+- {{brand}} {{number}}, expiry {{expiry}}, CVC {{cvc}}, holder {{holder}}
+{{/each}}
+{{else}}
+- Visa 4242 4242 4242 4242, any future expiry, CVC 123
+{{/if}}
+If a 3-D Secure or bank test page appears, choose the option that authenticates or approves.
+Never enter any other card, bank account or wallet details.
+{{else}}
+This site is **not** marked as being in payment test mode. Never complete a payment, place a paid order,
+or click the final button that charges money (e.g. "Pay", "Buy now", "Place order", "Confirm and pay").
+You may fill in the checkout up to that button{{#if testData}}, using a test card from the list below if a card form must be filled{{/if}}.
+Then stop: report the payment step as "passed" with the error field empty and the step text ending in
+"(stopped before payment: not a test environment)". Do not fail the test for this. Validations that need a
+completed payment cannot be checked: report them as "passed": true with details "Not checked: stopped before payment".
+{{#if testData}}
+{{#each testData.cards}}
+- {{brand}} {{number}}, expiry {{expiry}}, CVC {{cvc}}, holder {{holder}}
+{{/each}}
+{{/if}}
 {{/if}}
 
 {{#if previousAttempt}}

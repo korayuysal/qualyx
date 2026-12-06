@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type PgBoss from 'pg-boss';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   Executor,
   parseConfigFromYaml,
@@ -15,6 +15,9 @@ import {
   dispatchAllStoredIntegrations,
   safeOutboundFetch,
   RUN_MAX_DURATION_MS,
+  NON_NOTIFICATION_INTEGRATION_TYPES,
+  mentionsInbox,
+  type MailosaurIntegrationConfig,
   type StoredIntegrationRecord,
   type RunResult,
 } from '@qualyx/core';
@@ -316,6 +319,7 @@ async function dispatchDbIntegrations(params: {
 
   const records: StoredIntegrationRecord[] = [];
   for (const row of rows) {
+    if (NON_NOTIFICATION_INTEGRATION_TYPES.has(row.type)) continue;
     try {
       let decrypted: string;
       try {
@@ -385,6 +389,37 @@ function collectRunScreenshots(runScreenshotDir: string, runId: string, baseUrl:
     .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
 }
 
+function decryptIntegrationConfig(row: { id: string; type: string; configEncrypted: string }): Record<string, unknown> {
+  let decrypted: string;
+  try {
+    decrypted = decryptSecret(row.configEncrypted, undefined, `${row.id}:${row.type}`);
+  } catch {
+    // Fallback for rows encrypted without AAD
+    decrypted = decryptSecret(row.configEncrypted);
+  }
+  return JSON.parse(decrypted) as Record<string, unknown>;
+}
+
+/** The enabled Mailosaur test inbox (the default one if there are several), if any. */
+export async function loadMailosaurIntegration(): Promise<MailosaurIntegrationConfig | undefined> {
+  // Several enabled inboxes: the default one, else the newest.
+  const [row] = await getDb()
+    .select()
+    .from(schema.integrations)
+    .where(and(eq(schema.integrations.type, 'mailosaur'), eq(schema.integrations.enabled, true)))
+    .orderBy(desc(schema.integrations.isDefault), desc(schema.integrations.createdAt))
+    .limit(1);
+  if (!row) return undefined;
+  try {
+    const config = decryptIntegrationConfig(row);
+    if (typeof config.api_key !== 'string' || typeof config.server_id !== 'string') return undefined;
+    return { api_key: config.api_key, server_id: config.server_id };
+  } catch (err) {
+    console.warn(`[mailosaur] Could not read integration ${row.name}:`, err instanceof Error ? err.message : err);
+    return undefined;
+  }
+}
+
 async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal): Promise<void> {
   const { runId, scenarioId, callbackUrl, callbackSecret, externalRef, notificationChannelIds } = job.data;
   const db = getDb();
@@ -420,6 +455,8 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
       validationsJson: schema.scenarios.validationsJson,
       notificationChannelIds: schema.scenarios.notificationChannelIds,
       notifyOn: schema.scenarios.notifyOn,
+      testDataEnabled: schema.scenarios.testDataEnabled,
+      paymentTestMode: schema.scenarios.paymentTestMode,
     })
     .from(schema.scenarios)
     .where(eq(schema.scenarios.id, scenarioId))
@@ -445,6 +482,16 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
     ]),
   ).filter(isValidUuid);
 
+  // The inbox (and its API key) only goes to runs that need it: generated test data or a step about email/SMS.
+  const scenarioText = [scenario.prompt, scenario.yamlContent, ...(scenario.stepsJson ?? []), ...(scenario.validationsJson ?? [])]
+    .filter(Boolean)
+    .join('\n');
+  const yamlWantsTestData = /\bgenerate_test_data:\s*true\b/.test(scenario.yamlContent ?? '');
+  const mailosaur =
+    scenario.testDataEnabled || yamlWantsTestData || mentionsInbox(scenarioText)
+      ? await loadMailosaurIntegration()
+      : undefined;
+
   let config;
   try {
     if (scenario.prompt && scenario.url) {
@@ -456,10 +503,17 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
         severity: scenario.severity,
         steps: scenario.stepsJson,
         validations: scenario.validationsJson,
+        testDataEnabled: scenario.testDataEnabled,
+        paymentTestMode: scenario.paymentTestMode,
+        mailosaur,
       });
     } else if (scenario.yamlContent) {
       const result = parseConfigFromYaml(scenario.yamlContent);
       config = result.config;
+      // A YAML scenario's own Mailosaur settings win over the stored integration.
+      if (mailosaur && !config.integrations?.mailosaur) {
+        config = { ...config, integrations: { ...config.integrations, mailosaur } };
+      }
       if (result.warnings.length > 0) {
         console.warn(`[job:${runId}] Config warnings:`, result.warnings);
       }
@@ -515,6 +569,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
           retryCount: result.retryCount,
           stepsJson: result.steps,
           validationsJson: result.validations,
+          testDataJson: result.testData ?? null,
         });
 
         if (result.status === 'passed') passedCount++;

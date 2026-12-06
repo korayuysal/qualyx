@@ -83,6 +83,21 @@ export async function sendMailosaurNotification(
   await notifier.send(runResult, config.organization.name, reportUrl);
 }
 
+/** Check that the API key can read the server. Throws with a short reason if not. */
+export async function checkMailosaurServer(
+  config: Pick<MailosaurIntegrationConfig, 'api_key' | 'server_id'>,
+  client: Pick<MailosaurClient, 'servers'> = new MailosaurClient(config.api_key),
+): Promise<void> {
+  try {
+    await client.servers.get(config.server_id);
+  } catch (err) {
+    const status = (err as { httpStatusCode?: number }).httpStatusCode;
+    if (status === 401) throw new Error('Mailosaur rejected the API key');
+    if (status === 404) throw new Error(`Mailosaur server "${config.server_id}" was not found`);
+    throw new Error(`Could not reach Mailosaur: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export function buildMailosaurPromptHint(
   config: MailosaurIntegrationConfig,
   { maskApiKey: shouldMask = false }: { maskApiKey?: boolean } = {},
