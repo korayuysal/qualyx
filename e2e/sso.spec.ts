@@ -66,3 +66,12 @@ test('an email outside the allowed domains is refused with a reason', async ({ p
   await expect(page.getByText('Your email domain is not allowed to sign in here.')).toBeVisible();
   expect((await (await page.request.get('/api/auth/session')).json())?.user).toBeUndefined();
 });
+
+test('a provider that sends the email only from userinfo still signs people in', async ({ page }) => {
+  const stamp = Date.now();
+  const email = `userinfo-${stamp}@e2e.test`;
+  await nextSsoUser({ sub: `ui-${stamp}`, email, email_verified: true, emailOnlyInUserinfo: true });
+  await ssoSignIn(page);
+  await expect(page.getByRole('heading', { name: 'You are not in a workspace yet' })).toBeVisible();
+  expect((await (await page.request.get('/api/auth/session')).json()).user.email).toBe(email);
+});

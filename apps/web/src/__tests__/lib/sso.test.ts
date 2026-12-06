@@ -257,6 +257,34 @@ describe('auth callbacks', () => {
     expect(await signInCallback(config(), { account: { provider: 'oidc' }, profile: { sub: 'x', email: 'a@example.com', email_verified: true } }, null)).toBe(true);
   });
 
+  it('signIn gets the email from userinfo when the ID token has none, only for the same subject', async () => {
+    const calls: string[] = [];
+    const fake = (userinfo: Record<string, unknown>) => async (url: string) => {
+      calls.push(url);
+      const body = url.endsWith('/.well-known/openid-configuration') ? { userinfo_endpoint: 'http://idp.test/userinfo' } : userinfo;
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const cfg = config({ OIDC_ISSUER: 'http://idp.test' });
+    const account = { provider: 'oidc', access_token: 'at' };
+    expect(
+      await signInCallback(cfg, { account, profile: { sub: 'u1' } }, null, fake({ sub: 'u1', email: 'u1@example.com', email_verified: true })),
+    ).toBe(true);
+    expect(calls).toEqual(['http://idp.test/.well-known/openid-configuration', 'http://idp.test/userinfo']);
+    // Claims about someone else are ignored.
+    expect(
+      await signInCallback(cfg, { account, profile: { sub: 'u2' } }, null, fake({ sub: 'u1', email: 'u2@example.com', email_verified: true })),
+    ).toBe('/login?error=sso_no_email');
+    // The ID token's email wins; userinfo is not asked.
+    calls.length = 0;
+    await signInCallback(cfg, { account, profile: { sub: 'u3', email: 'u3@example.com', email_verified: true } }, null, fake({}));
+    expect(calls).toEqual([]);
+    // A provider that fails is a refusal, not a crash.
+    const failing = async () => new Response('no', { status: 500 });
+    expect(
+      await signInCallback(config({ OIDC_ISSUER: 'http://down.test' }), { account, profile: { sub: 'u4' } }, null, failing),
+    ).toBe('/login?error=sso_no_email');
+  });
+
   it('jwt puts our user id in the token, not the provider id, and ends SSO sessions on time', async () => {
     const cfg = config({ OIDC_SESSION_HOURS: '2' });
     const res = await resolveSsoUser({ subject: 'sub-1', email: 'a@example.com', emailVerified: true }, cfg);

@@ -40,7 +40,8 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
 
 - Single sign-on (OIDC): set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (see `.env.example`) and register
   the redirect URI `https://<DOMAIN>/api/auth/callback/oidc`. The login page then shows "Sign in with ...". The
-  provider must put `email` (and `email_verified`) in the ID token; SSO is refused for emails it does not mark verified,
+  email and `email_verified` come from the ID token, or from the provider's userinfo endpoint when the ID token has no
+  email. SSO is refused for emails the provider does not mark verified,
   unless it never sends the claim and `OIDC_TRUST_EMAIL=true`. A first SSO sign-in takes over the existing user with
   that email (removing their password and ending their sessions) or creates a user without a password, who joins with
   an invite code or `OIDC_DEFAULT_WORKSPACE`. SSO sessions last `OIDC_SESSION_HOURS` (12). Accounts are keyed by

@@ -11,17 +11,20 @@ export const OIDC_CLIENT_ID = 'qualyx-e2e';
 export const OIDC_CLIENT_SECRET = 'qualyx-e2e-secret';
 
 type Claims = { sub: string; email?: string; email_verified?: boolean; name?: string };
+/** emailOnlyInUserinfo: leave email out of the ID token, as some providers do. */
+type NextUser = Claims & { emailOnlyInUserinfo?: boolean };
 
 const b64url = (data: Buffer | string) => Buffer.from(data).toString('base64url');
 
 export function startOidcProvider(): Promise<http.Server> {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = 'e2e-key';
-  let nextUser: Claims | null = null;
-  const codes = new Map<string, { claims: Claims; nonce?: string; challenge?: string; redirectUri: string }>();
-  const accessTokens = new Map<string, Claims>();
+  let nextUser: NextUser | null = null;
+  const codes = new Map<string, { claims: NextUser; nonce?: string; challenge?: string; redirectUri: string }>();
+  const accessTokens = new Map<string, NextUser>();
 
-  function idToken(claims: Claims, nonce?: string) {
+  function idToken({ emailOnlyInUserinfo, ...all }: NextUser, nonce?: string) {
+    const claims: Claims = emailOnlyInUserinfo ? { sub: all.sub, name: all.name } : all;
     const now = Math.floor(Date.now() / 1000);
     const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid }));
     const payload = b64url(
@@ -64,7 +67,7 @@ export function startOidcProvider(): Promise<http.Server> {
         return send(res, 200, { keys: [{ ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' }] });
       }
       if (url.pathname === '/__next-user' && req.method === 'POST') {
-        nextUser = JSON.parse(await readBody(req)) as Claims;
+        nextUser = JSON.parse(await readBody(req)) as NextUser;
         return send(res, 200, { ok: true });
       }
       if (url.pathname === '/authorize') {
@@ -114,7 +117,9 @@ export function startOidcProvider(): Promise<http.Server> {
       }
       if (url.pathname === '/userinfo') {
         const claims = accessTokens.get(req.headers.authorization?.replace(/^Bearer /, '') ?? '');
-        return claims ? send(res, 200, claims) : send(res, 401, { error: 'invalid_token' });
+        if (!claims) return send(res, 401, { error: 'invalid_token' });
+        const { emailOnlyInUserinfo: _, ...userinfo } = claims as NextUser;
+        return send(res, 200, userinfo);
       }
       send(res, 404, { error: 'not_found' });
     } catch (err) {
@@ -128,7 +133,7 @@ export function startOidcProvider(): Promise<http.Server> {
 }
 
 /** Choose who the provider signs in next. */
-export async function nextSsoUser(claims: Claims) {
+export async function nextSsoUser(claims: NextUser) {
   const res = await fetch(`${OIDC_ISSUER}/__next-user`, { method: 'POST', body: JSON.stringify(claims) });
   if (!res.ok) throw new Error(`could not set the SSO user: ${res.status}`);
 }
