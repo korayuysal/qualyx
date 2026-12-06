@@ -37,8 +37,8 @@ export function workspaceSlug(name: string): string {
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/[^a-z0-9]+/g, '-') // runs are now single dashes, so trimming one at each end is enough
+    .replace(/^-/, '')
     .slice(0, 48)
-    .replace(/-+$/, '');
+    .replace(/-$/, '');
 }

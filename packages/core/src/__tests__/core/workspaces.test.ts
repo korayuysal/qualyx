@@ -43,6 +43,13 @@ describe('workspaceSlug', () => {
     expect(long.length).toBeLessThanOrEqual(48);
     expect(long).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
   });
+
+  it('stays fast on long runs of separators', () => {
+    const started = performance.now();
+    expect(workspaceSlug(`${'-'.repeat(100_000)}a${'-'.repeat(100_000)}!`)).toBe('a');
+    expect(workspaceSlug('-'.repeat(100_000))).toBe('');
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 describe('migration 0005', () => {
