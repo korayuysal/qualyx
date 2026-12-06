@@ -30,7 +30,7 @@ const mcp = await import('@/app/api/v1/mcp/route');
 const invites = await import('@/app/api/workspaces/invites/route');
 
 /** One of each kind of row, in the given workspace. */
-async function seed(workspaceId: string, label: string) {
+async function seed(workspaceId: string, label: string, channelEnabled = true) {
   const [sc] = await state.db
     .insert(schema.scenarios)
     .values({ workspaceId, name: `${label} checkout`, prompt: 'Buy a shirt', url: 'https://shop.example.com' })
@@ -45,9 +45,14 @@ async function seed(workspaceId: string, label: string) {
     .returning();
   const [channel] = await state.db
     .insert(schema.integrations)
-    .values({ workspaceId, type: 'webhook', name: `${label} hook`, configEncrypted: 'x' })
+    .values({ workspaceId, type: 'webhook', name: `${label} hook`, configEncrypted: 'x', enabled: channelEnabled })
     .returning();
-  return { scenario: sc.id, run: run.id, schedule: sched.id, integration: channel.id };
+  // A scenario without runs or schedules, which can be deleted.
+  const [spare] = await state.db
+    .insert(schema.scenarios)
+    .values({ workspaceId, name: `${label} spare`, prompt: 'Open the page', url: 'https://shop.example.com' })
+    .returning();
+  return { scenario: sc.id, run: run.id, schedule: sched.id, integration: channel.id, spare: spare.id };
 }
 
 function callMcp(name: string, args: Record<string, unknown>) {
@@ -68,7 +73,12 @@ describe('workspace isolation', () => {
   });
 
   it('lists only rows of the current workspace', async () => {
-    const ids = async (res: Response) => JSON.stringify(await res.json());
+    const ids = async (res: Response) => {
+      expect(res.status).toBe(200);
+      const text = JSON.stringify(await res.json());
+      expect(text).not.toContain('"error"');
+      return text;
+    };
     const lists = [
       await ids(await scenarios.GET(request('/api/scenarios'))),
       await ids(await schedules.GET(request('/api/schedules'))),
@@ -84,8 +94,14 @@ describe('workspace isolation', () => {
       expect(list).not.toContain(theirs.integration);
       expect(list).not.toContain('Theirs');
     }
-    expect(lists[0]).toContain(mine.scenario);
-    expect(lists[3]).toContain(mine.run);
+    const [scenarioList, scheduleList, integrationList, runList, flowList, mcpRuns, mcpChannels] = lists;
+    expect(scenarioList).toContain(mine.scenario);
+    expect(scheduleList).toContain(mine.schedule);
+    expect(integrationList).toContain(mine.integration);
+    expect(runList).toContain(mine.run);
+    expect(flowList).toContain(mine.scenario);
+    expect(mcpRuns).toContain(mine.run);
+    expect(mcpChannels).toContain(mine.integration);
   });
 
   it("answers 404 for another workspace's ids and changes nothing", async () => {
@@ -166,22 +182,39 @@ describe('workspace roles', () => {
 
   beforeEach(async () => {
     await freshDatabase();
-    ids = await seed(WS, 'Mine');
+    // A disabled channel: re-sending a report answers 409 instead of reaching the network.
+    ids = await seed(WS, 'Mine', false);
   });
 
-  // What each action needs; every role below it must get 403, every role at or above must not.
-  const ACTIONS: Array<[string, 'read' | 'run' | 'edit' | 'manage', () => Promise<Response>]> = [
-    ['list scenarios', 'read', () => scenarios.GET(request('/api/scenarios'))],
-    ['read a report', 'read', () => report.GET(request('/x?format=json'), params({ id: ids.run }))],
-    ['start a run', 'run', () => runs.POST(request('/api/runs', { body: { scenarioId: ids.scenario } }))],
-    ['cancel a run', 'run', () => cancel.POST(request('/x', { body: {} }), params({ id: ids.run }))],
-    ['create a scenario', 'edit', () => scenarios.POST(request('/api/scenarios', { body: { name: 'N', prompt: 'p', url: 'https://a.example' } }))],
-    ['change a scenario', 'edit', () => scenario.PATCH(request('/x', { method: 'PATCH', body: { name: 'N' } }), params({ id: ids.scenario }))],
-    ['pause a schedule', 'edit', () => schedule.PATCH(request('/x', { method: 'PATCH', body: { enabled: false } }), params({ id: ids.schedule }))],
-    ['create a flow over the API', 'edit', () => flows.POST(request('/x', { body: { brief: 'Check login at https://a.example' } }))],
-    ['add a channel', 'manage', () => integrations.POST(request('/api/integrations', { body: { type: 'webhook', name: 'W', config: { url: 'https://hooks.example.com/x' } } }))],
-    ['remove a channel', 'manage', () => integration.DELETE(request('/x', { method: 'DELETE' }), params({ id: ids.integration }))],
-    ['create an invite', 'manage', () => invites.POST(request('/x', { body: { role: 'viewer' } }))],
+  const mailosaur = { type: 'mailosaur', name: 'Inbox', config: { api_key: 'key-123456', server_id: 'abcd1234' } };
+  // What each action needs, and the status it gets when allowed. Deletes come last.
+  const ACTIONS: Array<[string, 'read' | 'run' | 'edit' | 'manage', number, () => Promise<Response>]> = [
+    ['list scenarios', 'read', 200, () => scenarios.GET(request('/api/scenarios'))],
+    ['read a report', 'read', 200, () => report.GET(request('/x?format=json'), params({ id: ids.run }))],
+    ['list API runs', 'read', 200, () => qaRuns.GET(request('/x'))],
+    ['re-send a report', 'run', 409, () => notify.POST(request('/x', { body: { integrationId: ids.integration } }), params({ id: ids.run }))],
+    ['start a run', 'run', 201, () => runs.POST(request('/api/runs', { body: { scenarioId: ids.scenario } }))],
+    ['cancel a run', 'run', 200, () => cancel.POST(request('/x', { body: {} }), params({ id: ids.run }))],
+    ['create a scenario', 'edit', 201, () => scenarios.POST(request('/api/scenarios', { body: { name: 'N', prompt: 'p', url: 'https://a.example' } }))],
+    ['change a scenario', 'edit', 200, () => scenario.PATCH(request('/x', { method: 'PATCH', body: { name: 'N' } }), params({ id: ids.scenario }))],
+    ['add a schedule', 'edit', 201, () => schedules.POST(request('/x', { body: { scenarioId: ids.scenario, cronExpression: '0 9 * * *' } }))],
+    ['pause a schedule', 'edit', 200, () => schedule.PATCH(request('/x', { method: 'PATCH', body: { enabled: false } }), params({ id: ids.schedule }))],
+    ['create a flow over the API', 'edit', 201, () => flows.POST(request('/x', { body: { brief: 'Check login at https://a.example' } }))],
+    ['start an API run', 'edit', 201, () => qaRuns.POST(request('/x', { body: { url: 'https://a.example', task_description: 'Check login' } }))],
+    ['add a channel', 'manage', 201, () => integrations.POST(request('/api/integrations', { body: mailosaur }))],
+    ['create an invite', 'manage', 201, () => invites.POST(request('/x', { body: { role: 'viewer' } }))],
+    ['delete a schedule', 'edit', 200, () => schedule.DELETE(request('/x', { method: 'DELETE' }), params({ id: ids.schedule }))],
+    ['delete a scenario', 'edit', 200, () => scenario.DELETE(request('/x', { method: 'DELETE' }), params({ id: ids.spare }))],
+    ['remove a channel', 'manage', 200, () => integration.DELETE(request('/x', { method: 'DELETE' }), params({ id: ids.integration }))],
+  ];
+  const MCP_TOOLS: Array<[string, 'read' | 'run' | 'edit', () => Record<string, unknown>]> = [
+    ['qualyx.list_recent_runs', 'read', () => ({})],
+    ['qualyx.list_integrations', 'read', () => ({})],
+    ['qualyx.get_qa_report', 'read', () => ({ run_id: ids.run })],
+    ['qualyx.send_run_report', 'run', () => ({ run_id: ids.run, integration_id: ids.integration })],
+    ['qualyx.create_qa_flow', 'edit', () => ({ brief: 'Check login at https://a.example' })],
+    ['qualyx.run_qa_test', 'edit', () => ({ url: 'https://a.example', task_description: 'Check login' })],
+    ['qualyx.schedule_qa_flow', 'edit', () => ({ scenario_id: ids.scenario, schedule: 'every day at 9am' })],
   ];
   const LEVEL = { viewer: 0, runner: 1, editor: 2, admin: 3, read: 0, run: 1, edit: 2, manage: 3 } as const;
   const ROLES: WorkspaceRole[] = ['viewer', 'runner', 'editor', 'admin'];
@@ -189,15 +222,25 @@ describe('workspace roles', () => {
   for (const role of ROLES) {
     it(`${role}: allowed exactly what the role includes`, async () => {
       await signInAs('member', { [WS]: role });
-      const outcome: Record<string, boolean> = {};
-      const expected: Record<string, boolean> = {};
-      for (const [name, needs, call] of ACTIONS) {
-        const res = await call();
-        expect(res.status, name).not.toBe(401);
-        outcome[name] = res.status !== 403;
-        expected[name] = LEVEL[role] >= LEVEL[needs];
+      const got: Record<string, number> = {};
+      const expected: Record<string, number> = {};
+      for (const [name, needs, okStatus, call] of ACTIONS) {
+        got[name] = (await call()).status;
+        expected[name] = LEVEL[role] >= LEVEL[needs] ? okStatus : 403;
       }
-      expect(outcome).toEqual(expected);
+      expect(got).toEqual(expected);
+    });
+
+    it(`${role}: MCP tools follow the same roles`, async () => {
+      await signInAs('member', { [WS]: role });
+      const denied: Record<string, boolean> = {};
+      const expected: Record<string, boolean> = {};
+      for (const [tool, needs, args] of MCP_TOOLS) {
+        const body = await (await callMcp(tool, args())).json();
+        denied[tool] = body.error?.code === -32003;
+        expected[tool] = LEVEL[role] < LEVEL[needs];
+      }
+      expect(denied).toEqual(expected);
     });
   }
 
@@ -208,11 +251,78 @@ describe('workspace roles', () => {
     expect((await res.json()).error).toBe('Your role in this workspace (viewer) cannot start or cancel runs');
   });
 
-  it('applies roles to MCP tools too', async () => {
-    await signInAs('member', { [WS]: 'runner' });
-    const create = await (await callMcp('qualyx.create_qa_flow', { brief: 'Check login at https://a.example' })).json();
-    expect(create.error?.code).toBe(-32003);
-    const list = await (await callMcp('qualyx.list_recent_runs', {})).json();
-    expect(list.error).toBeUndefined();
+  it('lets a platform admin act as admin in a workspace they are not in', async () => {
+    const other = await addWorkspace();
+    const theirs = await seed(other.id, 'Theirs', false);
+    await signInAs('admin', {});
+    const header = { 'x-qualyx-workspace': other.id };
+    expect((await runs.POST(request('/api/runs', { body: { scenarioId: theirs.scenario }, headers: header }))).status).toBe(201);
+    expect((await invites.POST(request('/x', { body: { role: 'viewer' }, headers: header }))).status).toBe(201);
+    expect((await integration.DELETE(request('/x', { method: 'DELETE', headers: header }), params({ id: theirs.integration }))).status).toBe(200);
+  });
+});
+
+describe('links to one run', () => {
+  let mine: Awaited<ReturnType<typeof seed>>;
+  let other: { id: string };
+
+  beforeEach(async () => {
+    await freshDatabase();
+    other = await addWorkspace();
+    mine = await seed(other.id, 'Second');
+  });
+
+  it('open the run in its own workspace when the switcher points elsewhere', async () => {
+    await signInAs('member', { [WS]: 'editor', [other.id]: 'runner' });
+    const cookie = { cookie: `qualyx_workspace=${WS}` };
+    expect((await report.GET(request('/x?format=json', { headers: cookie }), params({ id: mine.run }))).status).toBe(200);
+    expect((await qaRun.GET(request('/x', { headers: cookie }), params({ id: mine.run }))).status).toBe(200);
+    // ...with the role of that workspace.
+    const res = await cancel.POST(request('/x', { body: {}, headers: cookie }), params({ id: mine.run }));
+    expect(res.status).toBe(200);
+  });
+
+  it('still refuse runs of workspaces the user is not in, and a header that names another workspace', async () => {
+    await signInAs('member', { [WS]: 'admin' });
+    expect((await report.GET(request('/x?format=json'), params({ id: mine.run }))).status).toBe(404);
+    await signInAs('member', { [WS]: 'admin', [other.id]: 'viewer' });
+    const res = await report.GET(request('/x?format=json', { headers: { 'x-qualyx-workspace': 'default' } }), params({ id: mine.run }));
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('notification channels', () => {
+  beforeEach(async () => {
+    await freshDatabase();
+  });
+
+  it("cannot point at another workspace's channels", async () => {
+    const other = await addWorkspace();
+    const mine = await seed(WS, 'Mine');
+    const theirs = await seed(other.id, 'Theirs');
+    await signInAs('member', { [WS]: 'editor' });
+    const bad = [theirs.integration];
+    const responses = [
+      await scenarios.POST(request('/x', { body: { name: 'N', prompt: 'p', url: 'https://a.example', notificationChannelIds: bad } })),
+      await scenario.PATCH(request('/x', { method: 'PATCH', body: { notificationChannelIds: bad } }), params({ id: mine.scenario })),
+      await schedules.POST(request('/x', { body: { scenarioId: mine.scenario, cronExpression: '0 9 * * *', notificationChannelIds: bad } })),
+      await flows.POST(request('/x', { body: { brief: 'Check login at https://a.example', notification_channel_ids: bad } })),
+      await qaRuns.POST(request('/x', { body: { url: 'https://a.example', task_description: 'Check login', notification_channel_ids: bad } })),
+    ];
+    expect(responses.map((r) => r.status)).toEqual([400, 400, 400, 400, 400]);
+    const mcpRes = await (await callMcp('qualyx.schedule_qa_flow', { scenario_id: mine.scenario, schedule: 'every day at 9am', notification_channel_ids: bad })).json();
+    expect(mcpRes.error?.code).toBe(-32602);
+
+    const ok = await scenarios.POST(request('/x', { body: { name: 'N', prompt: 'p', url: 'https://a.example', notificationChannelIds: [mine.integration] } }));
+    expect(ok.status).toBe(201);
+  });
+});
+
+describe('the switcher cookie', () => {
+  it('is ignored when it is not valid percent-encoding', async () => {
+    await freshDatabase();
+    await signInAs('member', { [WS]: 'viewer' });
+    const res = await scenarios.GET(request('/api/scenarios', { headers: { cookie: 'qualyx_workspace=%E0%A4%A' } }));
+    expect(res.status).toBe(200);
   });
 });

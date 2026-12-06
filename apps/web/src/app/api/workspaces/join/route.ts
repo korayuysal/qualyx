@@ -4,7 +4,7 @@ import { schema } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { sessionIdentity } from '@/lib/api-auth';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
-import { WORKSPACE_COOKIE } from '@/lib/workspace';
+import { WORKSPACE_COOKIE, isUniqueViolation } from '@/lib/workspace';
 
 class InviteTaken extends Error {}
 
@@ -54,6 +54,10 @@ export async function POST(request: Request) {
   } catch (err) {
     if (err instanceof InviteTaken) {
       return NextResponse.json({ error: 'Invalid, expired or already used invite code' }, { status: 400 });
+    }
+    // Joined the same workspace with another code at the same moment: the transaction rolled back.
+    if (isUniqueViolation(err)) {
+      return NextResponse.json({ error: 'You are already a member of this workspace' }, { status: 409 });
     }
     throw err;
   }

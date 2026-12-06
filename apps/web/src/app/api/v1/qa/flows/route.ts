@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireWorkspace } from '@/lib/workspace';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { getBoss } from '@/lib/queue';
@@ -152,6 +152,9 @@ export async function POST(request: Request) {
 
   // Resolve notification channel IDs (explicit > mentioned channel types > defaults)
   let channelIds = data.notification_channel_ids;
+  if (channelIds && (await foreignChannelIds(access.workspace.id, channelIds)).length > 0) {
+    return NextResponse.json({ error: 'notification_channel_ids must be channels of this workspace' }, { status: 400 });
+  }
   if (channelIds === undefined) {
     const allIntegrations = await db
       .select()

@@ -28,6 +28,11 @@ test('an admin creates a workspace and invites a viewer, who sees only that work
   await expect(page.getByRole('heading', { level: 1, name: workspaceName })).toBeVisible();
   await expect(page.getByLabel('Workspace', { exact: true })).toHaveValue(/.+/);
   expect(await scenarioNames(page)).not.toContain(`Default only ${stamp}`);
+  // The pages, not only the API, show the new workspace's data.
+  await page.goto('/scenarios');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText(`Default only ${stamp}`)).toHaveCount(0);
+  await page.goto('/workspace');
 
   await page.getByLabel('Invite role').selectOption('viewer');
   await page.getByRole('button', { name: 'Create invite' }).click();
@@ -60,6 +65,8 @@ test('an admin creates a workspace and invites a viewer, who sees only that work
   await page.getByLabel('Workspace', { exact: true }).selectOption({ label: 'Default' });
   await page.waitForURL((url) => url.pathname === '/');
   await expect.poll(() => scenarioNames(page)).toContain(`Default only ${stamp}`);
+  await page.goto('/scenarios');
+  await expect(page.getByText(`Default only ${stamp}`)).toBeVisible();
   await viewerContext.close();
 });
 

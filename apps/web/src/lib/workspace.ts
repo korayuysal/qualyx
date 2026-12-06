@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { roleAllows, schema, type WorkspacePermission, type WorkspaceRole } from '@qualyx/core';
 import { db } from '@/lib/db';
+import { isValidUuid } from '@/lib/http';
 import { sessionIdentity, verifyApiOrSession, type ApiAuthResult } from '@/lib/api-auth';
 
 /** The workspace the browser last switched to. */
@@ -31,7 +32,12 @@ function readCookie(request: Request, name: string): string | null {
   const header = request.headers.get('cookie') ?? '';
   for (const part of header.split(';')) {
     const [key, ...rest] = part.trim().split('=');
-    if (key === name) return decodeURIComponent(rest.join('='));
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(rest.join('='));
+    } catch {
+      return null; // a mangled cookie is treated like no cookie
+    }
   }
   return null;
 }
@@ -92,6 +98,42 @@ export async function resolveWorkspaceAccess(
 
 export type AccessResult = { ok: true; access: WorkspaceAccess } | { ok: false; response: NextResponse };
 
+function denied(role: WorkspaceRole, permission: WorkspacePermission): AccessResult {
+  return {
+    ok: false,
+    response: NextResponse.json(
+      { error: `Your role in this workspace (${role}) cannot ${PERMISSION_VERBS[permission]}` },
+      { status: 403 },
+    ),
+  };
+}
+
+/**
+ * For routes about one row (a run in a link from Slack or email): use the row's own workspace, whatever the
+ * switcher cookie says, as long as the caller can open it. Otherwise the row is "not found". An explicit
+ * workspace header must still match.
+ */
+export async function requireWorkspaceOf(
+  request: Request,
+  permission: WorkspacePermission,
+  findWorkspaceId: () => Promise<string | null | undefined>,
+  notFound = 'Not found',
+): Promise<AccessResult> {
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) {
+    return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+  }
+  const missing: AccessResult = { ok: false, response: NextResponse.json({ error: notFound }, { status: 404 }) };
+  const workspaceId = await findWorkspaceId();
+  if (!workspaceId) return missing;
+  const fromHeader = request.headers.get(WORKSPACE_HEADER)?.trim() || null;
+  const access = await resolveWorkspaceAccess(identity, workspaceId);
+  if (!access || access.workspace.id !== workspaceId) return missing;
+  if (fromHeader && !matches(access.workspace, fromHeader)) return missing;
+  if (!roleAllows(access.role, permission)) return denied(access.role, permission);
+  return { ok: true, access };
+}
+
 /**
  * Authenticate, pick the workspace and check the role. Routes then scope every query by
  * `access.workspace.id`, so ids from other workspaces are simply not found.
@@ -114,26 +156,8 @@ export async function requireWorkspace(request: Request, permission: WorkspacePe
   if (fromHeader && !matches(access.workspace, fromHeader)) {
     return { ok: false, response: NextResponse.json({ error: 'Workspace not found' }, { status: 404 }) };
   }
-  if (!roleAllows(access.role, permission)) {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { error: `Your role in this workspace (${access.role}) cannot ${PERMISSION_VERBS[permission]}` },
-        { status: 403 },
-      ),
-    };
-  }
+  if (!roleAllows(access.role, permission)) return denied(access.role, permission);
   return { ok: true, access };
-}
-
-/** Whether a user is a member of a workspace (platform admins count as members everywhere). */
-export async function memberRole(workspaceId: string, userId: string): Promise<WorkspaceRole | null> {
-  const [row] = await db
-    .select({ role: schema.workspaceMembers.role })
-    .from(schema.workspaceMembers)
-    .where(and(eq(schema.workspaceMembers.workspaceId, workspaceId), eq(schema.workspaceMembers.userId, userId)))
-    .limit(1);
-  return row?.role ?? null;
 }
 
 /**
@@ -152,4 +176,42 @@ export async function requirePageWorkspace(): Promise<WorkspaceAccess> {
   const access = await pageWorkspace();
   if (!access) notFound();
   return access;
+}
+
+/** A dashboard page about one row: its own workspace if the user can open it, else null. */
+export async function pageWorkspaceOf(workspaceId: string): Promise<WorkspaceAccess | null> {
+  const identity = await sessionIdentity();
+  if (!identity.authorized) return null;
+  const access = await resolveWorkspaceAccess(identity, workspaceId);
+  return access && access.workspace.id === workspaceId ? access : null;
+}
+
+/** The workspace a run belongs to, or null for an unknown or malformed id. */
+export async function runWorkspaceId(runId: string): Promise<string | null> {
+  if (!isValidUuid(runId)) return null;
+  const [run] = await db
+    .select({ workspaceId: schema.runs.workspaceId })
+    .from(schema.runs)
+    .where(eq(schema.runs.id, runId))
+    .limit(1);
+  return run?.workspaceId ?? null;
+}
+
+/** Channel ids that are not integrations of the workspace: a scenario must never notify another team's channels. */
+export async function foreignChannelIds(workspaceId: string, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const own = await db
+    .select({ id: schema.integrations.id })
+    .from(schema.integrations)
+    .where(and(eq(schema.integrations.workspaceId, workspaceId), inArray(schema.integrations.id, [...ids])));
+  const ownIds = new Set(own.map((r) => r.id));
+  return ids.filter((id) => !ownIds.has(id));
+}
+
+/** Postgres unique_violation, also when wrapped by the driver or Drizzle. */
+export function isUniqueViolation(err: unknown): boolean {
+  for (let e: unknown = err; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
+    if ((e as { code?: unknown }).code === '23505') return true;
+  }
+  return false;
 }

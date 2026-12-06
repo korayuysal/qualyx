@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireWorkspace } from '@/lib/workspace';
+import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import {
@@ -22,11 +22,10 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const gate = await requireWorkspace(request, 'run');
+  const { id } = await params;
+  const gate = await requireWorkspaceOf(request, 'run', () => runWorkspaceId(id), 'Run not found');
   if (!gate.ok) return gate.response;
   const { access } = gate;
-
-  const { id } = await params;
   if (!isValidUuid(id)) {
     return NextResponse.json({ error: 'Run not found' }, { status: 404 });
   }

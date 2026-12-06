@@ -33,6 +33,7 @@ export function WorkspaceSettings(props: {
   const [inviteRole, setInviteRole] = useState('editor');
   const [newCode, setNewCode] = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function call(url: string, method: string, body?: unknown) {
     setError('');
@@ -57,10 +58,15 @@ export function WorkspaceSettings(props: {
 
   async function createWorkspace(e: React.FormEvent) {
     e.preventDefault();
-    const data = await call('/api/workspaces', 'POST', { name: workspaceName });
-    if (data && typeof data.id === 'string') {
-      setWorkspaceName('');
-      await call('/api/workspaces/switch', 'POST', { workspaceId: data.id });
+    setBusy(true);
+    try {
+      const data = await call('/api/workspaces', 'POST', { name: workspaceName });
+      if (data && typeof data.id === 'string') {
+        setWorkspaceName('');
+        await call('/api/workspaces/switch', 'POST', { workspaceId: data.id });
+      }
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -186,7 +192,7 @@ export function WorkspaceSettings(props: {
               placeholder="e.g. Checkout team"
               className="block w-full rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-100"
             />
-            <button type="submit" className={BUTTON}>
+            <button type="submit" disabled={busy} className={BUTTON}>
               Create
             </button>
           </form>

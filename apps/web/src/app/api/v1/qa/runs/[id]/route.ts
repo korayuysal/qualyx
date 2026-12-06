@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { getScreenshotsRoot } from '@/lib/api-auth';
-import { requireWorkspace } from '@/lib/workspace';
+import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { schema } from '@qualyx/core';
 import { isValidUuid } from '@/lib/http';
 
@@ -12,11 +12,10 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const gate = await requireWorkspace(request, 'read');
+  const { id } = await context.params;
+  const gate = await requireWorkspaceOf(request, 'read', () => runWorkspaceId(id), 'Run not found');
   if (!gate.ok) return gate.response;
   const { access } = gate;
-
-  const { id } = await context.params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
   const [run] = await db
     .select()

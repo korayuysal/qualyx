@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { enqueueRun } from '@/lib/queue';
-import { requireWorkspace } from '@/lib/workspace';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { HttpUrlSchema, HttpsUrlSchema, compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
@@ -64,6 +64,11 @@ export async function POST(request: Request) {
       { error: 'Invalid QA run request', detail: err instanceof Error ? err.message : String(err) },
       { status: 400 },
     );
+  }
+
+  const channelIds = parsed.notification_channel_ids ?? [];
+  if ((await foreignChannelIds(access.workspace.id, channelIds)).length > 0) {
+    return NextResponse.json({ error: 'notification_channel_ids must be channels of this workspace' }, { status: 400 });
   }
 
   const compiled = compileQaBriefToFlow({

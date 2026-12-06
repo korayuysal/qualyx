@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireWorkspace } from '@/lib/workspace';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { HttpUrlSchema, schema } from '@qualyx/core';
@@ -108,6 +108,9 @@ export async function PATCH(
       );
     }
     validatedChannels = parsedCh.data;
+    if ((await foreignChannelIds(access.workspace.id, validatedChannels)).length > 0) {
+      return NextResponse.json({ error: 'notificationChannelIds must be channels of this workspace' }, { status: 400 });
+    }
   }
 
   const updates: Partial<typeof schema.scenarios.$inferInsert> = {

@@ -80,8 +80,15 @@ describe('migration 0005', () => {
     const { rows: invites } = await db.query<{ role: string }>('SELECT role FROM invite_codes');
     expect(invites).toEqual([{ role: 'editor' }]);
 
-    // New rows must name their workspace.
-    await expect(db.exec(`INSERT INTO scenarios (name, prompt, url) VALUES ('T', 'p', 'https://a.example')`)).rejects.toThrow();
+    // Code from before this release keeps working: its inserts land in Default.
+    await db.exec(`INSERT INTO runs (scenario_id) VALUES ('20000000-0000-4000-8000-000000000001')`);
+    await db.exec(`INSERT INTO invite_codes (code) VALUES ('OLD-CODE-2')`);
+    const { rows: late } = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM runs WHERE workspace_id = $1`,
+      [DEFAULT_WORKSPACE_ID],
+    );
+    expect(late).toEqual([{ n: 2 }]);
+    await expect(db.exec(`INSERT INTO scenarios (workspace_id, name, prompt, url) VALUES (NULL, 'T', 'p', 'https://a.example')`)).rejects.toThrow();
     await expect(
       db.exec(`INSERT INTO workspace_members (workspace_id, user_id, role)
                VALUES ('${DEFAULT_WORKSPACE_ID}', '10000000-0000-4000-8000-000000000001', 'owner')

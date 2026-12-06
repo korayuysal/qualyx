@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { getScreenshotsRoot } from '@/lib/api-auth';
-import { requireWorkspace } from '@/lib/workspace';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { enqueueRun, getBoss } from '@/lib/queue';
@@ -499,6 +499,13 @@ export async function POST(request: Request) {
           jsonrpc: '2.0',
           id,
           error: { code: -32602, message: 'All notification_channel_ids must be valid UUIDs' },
+        });
+      }
+      if ((await foreignChannelIds(access.workspace.id, channelIds)).length > 0) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32602, message: 'notification_channel_ids must be channels of this workspace' },
         });
       }
 

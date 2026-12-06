@@ -5,6 +5,7 @@ import * as schema from './db/schema.js';
 import { users, passwordResetTokens, integrations } from './db/schema.js';
 import { decryptSecret } from './crypto.js';
 import { createEmailSender, type EmailTransportConfig } from './integrations/email-transport.js';
+import { DEFAULT_WORKSPACE_ID } from './workspaces.js';
 
 export const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 export const RESET_RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -304,11 +305,21 @@ export function sendMailFromIntegration(row: AccountEmailIntegration): SendMail 
   return (mail) => send({ from, ...mail });
 }
 
+/**
+ * Account mail (password reset) only goes through the Default workspace's Email integration: an admin of
+ * any other workspace could otherwise route reset links for every user through their own mail server.
+ */
 export async function loadAccountSendMail(db: QualyxPgDatabase): Promise<SendMail | null> {
   const rows = await db
     .select()
     .from(integrations)
-    .where(and(eq(integrations.type, 'email'), eq(integrations.enabled, true)))
+    .where(
+      and(
+        eq(integrations.workspaceId, DEFAULT_WORKSPACE_ID),
+        eq(integrations.type, 'email'),
+        eq(integrations.enabled, true),
+      ),
+    )
     .orderBy(desc(integrations.isDefault), desc(integrations.updatedAt));
   return accountSendMailFromIntegrations(rows);
 }

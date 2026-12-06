@@ -33,7 +33,7 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
   oldest workspace.
 
 - Password reset ("Forgot password?" on the login page) sends through the enabled Email integration
-  (Integrations page; the default one if there are several). Links expire after 30 minutes.
+  (Integrations page of the Default workspace; the default one if there are several). Links expire after 30 minutes.
   Provider SMTP or Cloudflare Email Sending (account ID + API token with Email Sending permission; the from
   domain must be set up for sending; the Workers Free plan only delivers to verified addresses).
 

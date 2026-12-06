@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireWorkspace } from '@/lib/workspace';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { schema, deriveScenarioName, PromptScenarioBodySchema } from '@qualyx/core';
@@ -37,6 +37,9 @@ export async function POST(request: Request) {
       );
     }
     channelIds = chParsed.data;
+    if ((await foreignChannelIds(access.workspace.id, channelIds)).length > 0) {
+      return NextResponse.json({ error: 'notificationChannelIds must be channels of this workspace' }, { status: 400 });
+    }
   }
 
   if (body.prompt !== undefined && body.yamlContent !== undefined) {

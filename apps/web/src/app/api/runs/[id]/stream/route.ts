@@ -1,26 +1,18 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { requireWorkspace } from '@/lib/workspace';
+import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { isValidUuid } from '@/lib/http';
 import { schema } from '@qualyx/core';
-import { and, eq, asc } from 'drizzle-orm';
+import { eq, asc } from 'drizzle-orm';
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const gate = await requireWorkspace(request, 'read');
-  if (!gate.ok) return gate.response;
-  const { access } = gate;
-
   const { id: runId } = await params;
+  const gate = await requireWorkspaceOf(request, 'read', () => runWorkspaceId(runId), 'Run not found');
+  if (!gate.ok) return gate.response;
   if (!isValidUuid(runId)) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
-  const [owned] = await db
-    .select({ id: schema.runs.id })
-    .from(schema.runs)
-    .where(and(eq(schema.runs.id, runId), eq(schema.runs.workspaceId, access.workspace.id)))
-    .limit(1);
-  if (!owned) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
 
   const encoder = new TextEncoder();
   let closed = false;

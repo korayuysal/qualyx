@@ -4,7 +4,7 @@ import { schema, workspaceSlug } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { verifyApiOrSession } from '@/lib/api-auth';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
-import { listAccessibleWorkspaces, requireWorkspace } from '@/lib/workspace';
+import { isUniqueViolation, listAccessibleWorkspaces, requireWorkspace } from '@/lib/workspace';
 
 /** The workspaces the caller can open, and which one requests currently go to. */
 export async function GET(request: Request) {
@@ -31,26 +31,36 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Give the workspace a name of up to 80 characters' }, { status: 400 });
   }
 
-  const taken = new Set(
-    (
-      await db
-        .select({ slug: schema.workspaces.slug })
-        .from(schema.workspaces)
-        .where(or(eq(schema.workspaces.slug, base), like(schema.workspaces.slug, `${base}-%`)))
-    ).map((r) => r.slug),
-  );
-  let slug = base;
-  for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
+  // Two admins may pick the same name at once: on a slug clash, look again and take the next free suffix.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const taken = new Set(
+      (
+        await db
+          .select({ slug: schema.workspaces.slug })
+          .from(schema.workspaces)
+          .where(or(eq(schema.workspaces.slug, base), like(schema.workspaces.slug, `${base}-%`)))
+      ).map((r) => r.slug),
+    );
+    let slug = base;
+    for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
 
-  const workspace = await db.transaction(async (tx) => {
-    const [created] = await tx
-      .insert(schema.workspaces)
-      .values({ name, slug, createdBy: identity.userId ?? null })
-      .returning();
-    if (identity.userId) {
-      await tx.insert(schema.workspaceMembers).values({ workspaceId: created.id, userId: identity.userId, role: 'admin' });
+    try {
+      const workspace = await db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(schema.workspaces)
+          .values({ name, slug, createdBy: identity.userId ?? null })
+          .returning();
+        if (identity.userId) {
+          await tx
+            .insert(schema.workspaceMembers)
+            .values({ workspaceId: created.id, userId: identity.userId, role: 'admin' });
+        }
+        return created;
+      });
+      return NextResponse.json(workspace, { status: 201 });
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
     }
-    return created;
-  });
-  return NextResponse.json(workspace, { status: 201 });
+  }
+  return NextResponse.json({ error: 'Could not pick a free name for the workspace, try again' }, { status: 409 });
 }

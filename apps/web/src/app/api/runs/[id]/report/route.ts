@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { getScreenshotsRoot } from '@/lib/api-auth';
-import { requireWorkspace } from '@/lib/workspace';
+import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid } from '@/lib/http';
 import { isHttpUrl, schema, type TestDataSet } from '@qualyx/core';
 import { db } from '@/lib/db';
@@ -57,11 +57,10 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const gate = await requireWorkspace(request, 'read');
+  const { id } = await params;
+  const gate = await requireWorkspaceOf(request, 'read', () => runWorkspaceId(id), 'Run not found');
   if (!gate.ok) return gate.response;
   const { access } = gate;
-
-  const { id } = await params;
   if (!isValidUuid(id)) {
     return NextResponse.json({ error: 'Run not found' }, { status: 404 });
   }

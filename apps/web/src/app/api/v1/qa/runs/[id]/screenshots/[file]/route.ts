@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { getScreenshotsRoot } from '@/lib/api-auth';
-import { requireWorkspace } from '@/lib/workspace';
+import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
 import { and, eq } from 'drizzle-orm';
@@ -12,11 +12,10 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string; file: string }> },
 ) {
-  const gate = await requireWorkspace(request, 'read');
+  const { id, file } = await params;
+  const gate = await requireWorkspaceOf(request, 'read', () => runWorkspaceId(id), 'Screenshot not found');
   if (!gate.ok) return gate.response;
   const { access } = gate;
-
-  const { id, file } = await params;
   if (!isValidUuid(id)) {
     return NextResponse.json({ error: 'Screenshot not found' }, { status: 404 });
   }

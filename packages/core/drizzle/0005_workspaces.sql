@@ -47,6 +47,14 @@ ALTER TABLE "runs" ALTER COLUMN "workspace_id" SET NOT NULL;
 ALTER TABLE "integrations" ALTER COLUMN "workspace_id" SET NOT NULL;
 ALTER TABLE "invite_codes" ALTER COLUMN "workspace_id" SET NOT NULL;
 
+-- Defaults keep the previous release working while it still runs (the deploy migrates before it restarts the
+-- app) and after a rollback to it. The app always sets workspace_id itself.
+ALTER TABLE "scenarios" ALTER COLUMN "workspace_id" SET DEFAULT '00000000-0000-4000-8000-000000000001';
+ALTER TABLE "schedules" ALTER COLUMN "workspace_id" SET DEFAULT '00000000-0000-4000-8000-000000000001';
+ALTER TABLE "runs" ALTER COLUMN "workspace_id" SET DEFAULT '00000000-0000-4000-8000-000000000001';
+ALTER TABLE "integrations" ALTER COLUMN "workspace_id" SET DEFAULT '00000000-0000-4000-8000-000000000001';
+ALTER TABLE "invite_codes" ALTER COLUMN "workspace_id" SET DEFAULT '00000000-0000-4000-8000-000000000001';
+
 CREATE INDEX IF NOT EXISTS "idx_scenarios_workspace_id" ON "scenarios" ("workspace_id");
 CREATE INDEX IF NOT EXISTS "idx_schedules_workspace_id" ON "schedules" ("workspace_id");
 CREATE INDEX IF NOT EXISTS "idx_runs_workspace_id_started_at" ON "runs" ("workspace_id", "started_at");

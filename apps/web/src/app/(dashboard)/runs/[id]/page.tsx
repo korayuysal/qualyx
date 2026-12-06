@@ -5,9 +5,8 @@ import { schema } from '@qualyx/core';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { getScreenshotsRoot } from '@/lib/api-auth';
-import { isValidUuid } from '@/lib/http';
 import { RunDetail } from './run-detail';
-import { requirePageWorkspace } from '@/lib/workspace';
+import { pageWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,10 +15,12 @@ export default async function RunDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const access = await requirePageWorkspace();
-  const ws = access.workspace.id;
   const { id } = await params;
-  if (!isValidUuid(id)) notFound();
+  // Links from notifications point here: open the run in its own workspace if the user is in it.
+  const runWorkspace = await runWorkspaceId(id);
+  const access = runWorkspace ? await pageWorkspaceOf(runWorkspace) : null;
+  if (!access) notFound();
+  const ws = access.workspace.id;
 
   const [run] = await db
     .select()
