@@ -194,10 +194,10 @@ export async function GET(
             .join('')
         : '';
       const vals = Array.isArray(r.validationsJson)
-        ? (r.validationsJson as Array<{ validation?: string; passed?: boolean; details?: string }>)
+        ? (r.validationsJson as Array<{ validation?: string; passed?: boolean; skipped?: boolean; details?: string }>)
             .map(
               (v) =>
-                `<li><span style="color:${v.passed ? '#10b981' : '#ef4444'}">${v.passed ? '✓' : '✗'}</span> ${esc(String(v.validation || ''))}${v.details ? ` <span style="color:#94a3b8">— ${esc(v.details)}</span>` : ''}</li>`,
+                `<li><span style="color:${v.skipped ? '#94a3b8' : v.passed ? '#10b981' : '#ef4444'}">${v.skipped ? '○ not checked:' : v.passed ? '✓' : '✗'}</span> ${esc(String(v.validation || ''))}${v.details ? ` <span style="color:#94a3b8">— ${esc(v.details)}</span>` : ''}</li>`,
             )
             .join('')
         : '';

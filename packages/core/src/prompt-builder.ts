@@ -16,7 +16,8 @@ let promptTemplate: Handlebars.TemplateDelegate | null = null;
 function getPromptTemplate(): Handlebars.TemplateDelegate {
   if (!promptTemplate) {
     const templateSource = readFileSync(templatePath, 'utf-8');
-    promptTemplate = Handlebars.compile(templateSource);
+    // The prompt is Markdown for an agent, not HTML: escaping would turn O'Brien into O&#x27;Brien.
+    promptTemplate = Handlebars.compile(templateSource, { noEscape: true });
   }
   return promptTemplate;
 }

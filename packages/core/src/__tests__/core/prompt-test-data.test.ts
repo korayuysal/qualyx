@@ -37,6 +37,26 @@ describe('execution prompt: test data', () => {
     });
     expect(prompt).toContain('`abcd1234.mailosaur.net`');
   });
+
+  it('keeps the Mailosaur API key out of the prompt', () => {
+    const prompt = buildExecutionPrompt({
+      app: app(),
+      rule,
+      credentials: {},
+      mailosaur: { api_key: 'secret-key-123', server_id: 'abcd1234' },
+    });
+    expect(prompt).not.toContain('secret-key-123');
+    expect(prompt).toContain('$MAILOSAUR_API_KEY');
+    expect(prompt).toContain('https://mailosaur.com/api/messages/<id');
+  });
+
+  it('writes names as they are, not HTML-escaped', () => {
+    const data = structuredClone(testData);
+    data.customer.lastName = "O'Brien";
+    const prompt = buildExecutionPrompt({ app: app(), rule, credentials: {}, testData: data });
+    expect(prompt).toContain("O'Brien");
+    expect(prompt).not.toContain('&#x27;');
+  });
 });
 
 describe('execution prompt: payments', () => {
@@ -46,6 +66,7 @@ describe('execution prompt: payments', () => {
       expect(prompt).toContain('is **not** marked as being in payment test mode');
       expect(prompt).toContain('Never complete a payment');
       expect(prompt).not.toContain('you may complete the payment');
+      expect(prompt).toContain('"skipped": true');
     }
   });
 

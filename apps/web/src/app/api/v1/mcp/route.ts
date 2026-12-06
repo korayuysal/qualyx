@@ -37,6 +37,14 @@ const MCP_TOOLS = [
         url: { type: 'string', description: 'Optional explicit target http(s) URL if not inside brief' },
         name: { type: 'string', description: 'Optional scenario name' },
         run_now: { type: 'boolean', description: 'Whether to start an immediate Playwright run (default false)' },
+        test_data: {
+          type: 'boolean',
+          description: 'Fill forms with generated fake customer/traveler data (default: on for checkout, booking and sign-up briefs)',
+        },
+        payment_test_mode: {
+          type: 'boolean',
+          description: "Only if the site's payments run in test/sandbox mode: allow paying with test cards (default false)",
+        },
         callback_url: { type: 'string', description: 'Optional https webhook URL to receive completion report' },
         external_ref: { type: 'string', description: 'External task ID or code (e.g. WOS-101)' },
       },
@@ -248,6 +256,8 @@ export async function POST(request: Request) {
             validationsJson: compiled.validations,
             notificationChannelIds: channelIds,
             notifyOn: compiled.notifyOn,
+            testDataEnabled: typeof args.test_data === 'boolean' ? args.test_data : compiled.testDataEnabled,
+            paymentTestMode: args.payment_test_mode === true,
           })
           .returning();
 

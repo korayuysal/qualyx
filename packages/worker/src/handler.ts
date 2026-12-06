@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type PgBoss from 'pg-boss';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   Executor,
   parseConfigFromYaml,
@@ -16,6 +16,7 @@ import {
   safeOutboundFetch,
   RUN_MAX_DURATION_MS,
   NON_NOTIFICATION_INTEGRATION_TYPES,
+  mentionsInbox,
   type MailosaurIntegrationConfig,
   type StoredIntegrationRecord,
   type RunResult,
@@ -401,11 +402,13 @@ function decryptIntegrationConfig(row: { id: string; type: string; configEncrypt
 
 /** The enabled Mailosaur test inbox (the default one if there are several), if any. */
 export async function loadMailosaurIntegration(): Promise<MailosaurIntegrationConfig | undefined> {
-  const rows = await getDb()
+  // Several enabled inboxes: the default one, else the newest.
+  const [row] = await getDb()
     .select()
     .from(schema.integrations)
-    .where(and(eq(schema.integrations.type, 'mailosaur'), eq(schema.integrations.enabled, true)));
-  const row = rows.find((r) => r.isDefault) ?? rows[0];
+    .where(and(eq(schema.integrations.type, 'mailosaur'), eq(schema.integrations.enabled, true)))
+    .orderBy(desc(schema.integrations.isDefault), desc(schema.integrations.createdAt))
+    .limit(1);
   if (!row) return undefined;
   try {
     const config = decryptIntegrationConfig(row);
@@ -479,7 +482,15 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
     ]),
   ).filter(isValidUuid);
 
-  const mailosaur = await loadMailosaurIntegration();
+  // The inbox (and its API key) only goes to runs that need it: generated test data or a step about email/SMS.
+  const scenarioText = [scenario.prompt, scenario.yamlContent, ...(scenario.stepsJson ?? []), ...(scenario.validationsJson ?? [])]
+    .filter(Boolean)
+    .join('\n');
+  const yamlWantsTestData = /\bgenerate_test_data:\s*true\b/.test(scenario.yamlContent ?? '');
+  const mailosaur =
+    scenario.testDataEnabled || yamlWantsTestData || mentionsInbox(scenarioText)
+      ? await loadMailosaurIntegration()
+      : undefined;
 
   let config;
   try {

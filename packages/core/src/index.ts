@@ -72,7 +72,7 @@ export {
   buildMailosaurPromptHint,
   checkMailosaurServer,
 } from './integrations/mailosaur.js';
-export { generateTestData, mailosaurEmailDomain, resolveTestDataLocale } from './test-data.js';
+export { generateTestData, mailosaurEmailDomain, resolveTestDataLocale, mentionsInbox, redactSecrets } from './test-data.js';
 export type { TestDataSet, TestPerson, TestAddress, TestPaymentCard, TestDataOptions } from './test-data.js';
 export { fetchJiraContext, parseJiraKey, JiraContextError } from './integrations/jira-context.js';
 export { fetchFigmaContext, parseFigmaUrl, FigmaContextError } from './integrations/figma-context.js';

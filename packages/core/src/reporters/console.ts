@@ -164,7 +164,7 @@ export class ConsoleReporter {
     if (this.options.verbose && result.validations.length > 0) {
       console.log(chalk.gray('    Validations:'));
       for (const validation of result.validations) {
-        const validationIcon = validation.passed ? chalk.green('✓') : chalk.red('✗');
+        const validationIcon = validation.skipped ? chalk.gray('○') : validation.passed ? chalk.green('✓') : chalk.red('✗');
         console.log(chalk.gray(`      ${validationIcon} ${validation.validation}`));
       }
     }
@@ -251,7 +251,7 @@ export class ConsoleReporter {
       if (test.validations.length > 0) {
         console.log(chalk.gray('     Validations:'));
         for (const validation of test.validations) {
-          const validationIcon = validation.passed ? chalk.green('✓') : chalk.red('✗');
+          const validationIcon = validation.skipped ? chalk.gray('○') : validation.passed ? chalk.green('✓') : chalk.red('✗');
           console.log(chalk.gray(`       ${validationIcon} ${validation.validation}`));
         }
       }

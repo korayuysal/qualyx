@@ -23,7 +23,7 @@ export interface CompiledQaFlow {
 }
 
 const TEST_DATA_HINT =
-  /\b(check ?out|purchase|buy|order|cart|basket|book(ing)?|reserv(e|ation)|travell?ers?|passengers?|guests?|pay(ment)?|sign ?up|register|registration)\b/i;
+  /\b(check ?out|purchase|buy(ing)?|add(s|ed)? to (the )?(cart|basket)|place (an |the )?order|book(ing)? (a|an|the|\d+)|reserv(e|ation)|travell?ers?|passengers?|payment|sign ?up|register (a|an|new|for)|registration)\b/i;
 
 /** Whether a brief describes steps that need personal details filled in. */
 export function briefNeedsTestData(brief: string): boolean {

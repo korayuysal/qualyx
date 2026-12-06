@@ -89,15 +89,15 @@ function StepsDisplay({ steps }: { steps: unknown }) {
 
 function ValidationsDisplay({ validations }: { validations: unknown }) {
   if (!validations || !Array.isArray(validations) || validations.length === 0) return null;
-  const typedValidations = validations as Array<{ validation: string; passed: boolean; details?: string }>;
+  const typedValidations = validations as Array<{ validation: string; passed: boolean; skipped?: boolean; details?: string }>;
   return (
     <div>
       <div className="mb-1.5 text-xs font-medium text-gray-400">Acceptance Validations</div>
       <div className="space-y-1">
         {typedValidations.map((v, i) => (
           <div key={i} className="flex items-start gap-2 rounded bg-gray-950/60 px-2.5 py-1.5 text-xs">
-            <span className={v.passed ? 'text-green-400' : 'text-red-400'}>
-              {v.passed ? '✓' : '✗'}
+            <span className={v.skipped ? 'text-gray-400' : v.passed ? 'text-green-400' : 'text-red-400'}>
+              {v.skipped ? '○' : v.passed ? '✓' : '✗'}
             </span>
             <div>
               <span className="text-gray-200">{v.validation}</span>

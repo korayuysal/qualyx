@@ -29,6 +29,8 @@ export interface TestPaymentCard {
 
 export interface TestDataSet {
   seed: string;
+  /** With the seed and locale, enough to generate the same data again. */
+  refDate: string;
   locale: string;
   customer: TestPerson & { address: TestAddress; company?: string };
   /** Extra adults after the customer, in the order the agent should use them. */
@@ -75,7 +77,8 @@ const TEST_CARDS: Array<Omit<TestPaymentCard, 'expiry' | 'holder'>> = [
 
 export function resolveTestDataLocale(locale?: string): { key: string; faker: string; country: string } {
   const normalized = (locale ?? 'en').trim().toLowerCase().replace('_', '-');
-  const match = LOCALE_MAP[normalized] ?? LOCALE_MAP[normalized.split('-')[0]] ?? LOCALE_MAP.en;
+  const lookup = (k: string) => (Object.hasOwn(LOCALE_MAP, k) ? LOCALE_MAP[k] : undefined);
+  const match = lookup(normalized) ?? lookup(normalized.split('-')[0]) ?? LOCALE_MAP.en;
   const key = Object.keys(LOCALE_MAP).find((k) => LOCALE_MAP[k] === match) ?? 'en';
   return { key, ...match };
 }
@@ -109,7 +112,7 @@ function person(
   const lastName = f.person.lastName(sex);
   const tag = f.string.alphanumeric({ length: 6, casing: 'lower' });
   const expiry = new Date(refDate);
-  expiry.setFullYear(expiry.getFullYear() + f.number.int({ min: 3, max: 9 }));
+  expiry.setUTCFullYear(expiry.getUTCFullYear() + f.number.int({ min: 3, max: 9 }));
   return {
     firstName,
     lastName,
@@ -152,12 +155,13 @@ export function generateTestData(options: TestDataOptions): TestDataSet {
   );
 
   const cardExpiry = new Date(refDate);
-  cardExpiry.setFullYear(cardExpiry.getFullYear() + 3);
-  const expiry = `${String(cardExpiry.getMonth() + 1).padStart(2, '0')}/${String(cardExpiry.getFullYear()).slice(-2)}`;
+  cardExpiry.setUTCFullYear(cardExpiry.getUTCFullYear() + 3);
+  const expiry = `${String(cardExpiry.getUTCMonth() + 1).padStart(2, '0')}/${String(cardExpiry.getUTCFullYear()).slice(-2)}`;
   const holder = `${customer.firstName} ${customer.lastName}`;
 
   return {
     seed: options.seed,
+    refDate: refDate.toISOString(),
     locale: key,
     customer,
     adults,
@@ -169,4 +173,25 @@ export function generateTestData(options: TestDataOptions): TestDataSet {
 /** Email domain of a Mailosaur server: any address at it lands in that server's inbox. */
 export function mailosaurEmailDomain(serverId: string): string {
   return `${serverId}.mailosaur.net`;
+}
+
+const INBOX_HINT = /\b(e-?mails?|inbox|otp|one[- ]time (code|password)|verification (code|link)|confirmation (code|link)|magic link|sms|text message)\b/i;
+
+/** Whether a scenario's text says it needs to read app-sent email or SMS. */
+export function mentionsInbox(text: string): boolean {
+  return INBOX_HINT.test(text);
+}
+
+/**
+ * Replace every occurrence of the secrets (and their HTTP Basic auth form "base64(secret:)")
+ * in a JSON-like value, so an agent that echoed a command cannot leak them into results.
+ */
+export function redactSecrets<T>(value: T, secrets: string[]): T {
+  const needles = secrets
+    .filter((s) => s.length >= 6)
+    .flatMap((s) => [s, Buffer.from(`${s}:`).toString('base64')]);
+  if (needles.length === 0 || value === undefined) return value;
+  let json = JSON.stringify(value);
+  for (const needle of needles) json = json.split(needle).join('[redacted]');
+  return JSON.parse(json) as T;
 }

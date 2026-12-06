@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { generateTestData, mailosaurEmailDomain, resolveTestDataLocale } from '../../test-data.js';
+import {
+  generateTestData,
+  mailosaurEmailDomain,
+  mentionsInbox,
+  redactSecrets,
+  resolveTestDataLocale,
+} from '../../test-data.js';
 
 const refDate = new Date('2026-12-06T10:00:00Z');
 
@@ -83,5 +89,45 @@ describe('resolveTestDataLocale', () => {
     [undefined, 'en'],
   ])('maps %s to %s', (input, key) => {
     expect(resolveTestDataLocale(input).key).toBe(key);
+  });
+});
+
+describe('resolveTestDataLocale with unknown keys', () => {
+  it('falls back to English for names of built-in object properties', () => {
+    for (const locale of ['constructor', '__proto__', 'toString']) {
+      expect(resolveTestDataLocale(locale).key).toBe('en');
+    }
+  });
+});
+
+describe('card expiry', () => {
+  it('uses UTC, so it does not depend on the server time zone', () => {
+    const data = generateTestData({ seed: 's', refDate: new Date('2026-12-01T01:00:00Z') });
+    expect(data.cards[0].expiry).toBe('12/29');
+    expect(data.refDate).toBe('2026-12-01T01:00:00.000Z');
+  });
+});
+
+describe('mentionsInbox', () => {
+  it('spots steps that need app-sent email or SMS', () => {
+    expect(mentionsInbox('Open the confirmation email and click the link')).toBe(true);
+    expect(mentionsInbox('Enter the one-time code from the SMS')).toBe(true);
+    expect(mentionsInbox('Search for flights to Prague and sort by price')).toBe(false);
+  });
+});
+
+describe('redactSecrets', () => {
+  it('removes the secret and its Basic auth form everywhere', () => {
+    const secret = 'abcdef123456';
+    const basic = Buffer.from(`${secret}:`).toString('base64');
+    expect(redactSecrets({ a: [`x ${secret} y`], b: `Basic ${basic}` }, [secret])).toEqual({
+      a: ['x [redacted] y'],
+      b: 'Basic [redacted]',
+    });
+  });
+
+  it('leaves values alone when there is no secret', () => {
+    const value = { a: 'abc' };
+    expect(redactSecrets(value, [''])).toBe(value);
   });
 });

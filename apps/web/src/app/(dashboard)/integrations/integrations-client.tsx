@@ -103,7 +103,7 @@ export function IntegrationsClient({
     const meta = CHANNEL_CATALOG.find((c) => c.type === type);
     setName(isTestTool(type) ? (meta?.label ?? type) : `${meta?.label ?? type} Notifications`);
     setNotifyOn('failure');
-    setIsDefault(true);
+    setIsDefault(!isTestTool(type));
     setBanner(null);
     if (type === 'email') {
       setFormConfig({ provider: 'smtp', smtp_port: '587', smtp_secure: false, subject_prefix: '[Qualyx]' });
@@ -723,7 +723,8 @@ export function IntegrationsClient({
               <p className="text-xs text-gray-400 md:col-span-2">
                 Runs with test data on use addresses like name.x1@
                 {String(formConfig.server_id || '<server>')}.mailosaur.net, so the app&apos;s emails land in this inbox.
-                The API key is given to the test agent during runs so it can read them.
+                Only runs with test data on, or with a step about email or SMS, get access to this inbox. If several
+                inboxes are enabled, the newest is used.
               </p>
             </div>
           )}

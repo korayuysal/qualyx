@@ -25,25 +25,17 @@ This website is in **{{app.locale}}** language. All buttons, labels, menus, erro
 {{#if mailosaur}}
 ## Mailosaur Inbox (for email/SMS verification)
 
-This scenario can verify emails and SMS messages sent by the app via a Mailosaur test server:
+This scenario can read the emails and SMS messages the app sends, through a Mailosaur test server
+(server ID `{{mailosaur.serverId}}`). The API key is in the environment variable `MAILOSAUR_API_KEY`:
+use it from the shell, never print it, and never type it into a website.
 
-- **Server ID:** `{{mailosaur.serverId}}`
-- **API key:** `{{mailosaur.apiKey}}`
-{{#if mailosaur.defaultInbox}}
-- **Default inbox:** `{{mailosaur.defaultInbox}}`
-{{/if}}
+1. Find the message (returns summaries only):
+   `curl -s -u "$MAILOSAUR_API_KEY:" -H 'Content-Type: application/json' -X POST "https://mailosaur.com/api/messages/search?server={{mailosaur.serverId}}" -d '{"sentTo":"<address you entered>"}'`
+2. Read it in full, including links (`html.links`) and codes (`html.codes`, `text.codes`):
+   `curl -s -u "$MAILOSAUR_API_KEY:" "https://mailosaur.com/api/messages/<id from step 1>"`
 
-To check for a received message, call the Mailosaur REST API:
-
-```
-POST https://mailosaur.com/api/messages/search?server={{mailosaur.serverId}}
-Authorization: Basic <base64(api_key + ":")>
-Body: { "sentTo": "<inbox>", "subject": "<optional>", "body": "<optional>" }
-```
-
-Use this only when a test step requires verifying an app-sent email or SMS (sign-up confirmation, one-time code,
-order or booking confirmation). Search with "sentTo" set to the address you entered in the form; messages can
-take up to a minute to arrive, so retry a few times, but do not poll forever — respect the step's timeout.
+Use this only when a step needs an app-sent email or SMS (sign-up confirmation, one-time code, order or
+booking confirmation). Messages can take up to a minute to arrive: retry a few times, but respect the step's timeout.
 {{#if testData}}
 All generated test data emails use this server's domain (`{{mailosaur.serverId}}.mailosaur.net`), so the app's emails to them arrive here.
 {{/if}}
@@ -94,7 +86,7 @@ or click the final button that charges money (e.g. "Pay", "Buy now", "Place orde
 You may fill in the checkout up to that button{{#if testData}}, using a test card from the list below if a card form must be filled{{/if}}.
 Then stop: report the payment step as "passed" with the error field empty and the step text ending in
 "(stopped before payment: not a test environment)". Do not fail the test for this. Validations that need a
-completed payment cannot be checked: report them as "passed": true with details "Not checked: stopped before payment".
+completed payment cannot be checked: report each as `"passed": false, "skipped": true, "details": "Not checked: stopped before payment"`.
 {{#if testData}}
 {{#each testData.cards}}
 - {{brand}} {{number}}, expiry {{expiry}}, CVC {{cvc}}, holder {{holder}}

@@ -272,6 +272,8 @@ export interface StepResult {
 export interface ValidationResult {
   validation: string;
   passed: boolean;
+  /** Not checked, e.g. it needed a payment the agent was not allowed to make. */
+  skipped?: boolean;
   details?: string;
 }
 
@@ -317,6 +319,8 @@ export interface ClaudeRunnerOptions {
   dryRun: boolean;
   /** Aborting kills the Claude process. */
   signal?: AbortSignal;
+  /** Extra environment for the Claude process, e.g. secrets that must not appear in the prompt. */
+  env?: Record<string, string>;
 }
 
 export interface ClaudeResponse {

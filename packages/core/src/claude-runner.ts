@@ -98,7 +98,7 @@ export async function runClaude(
 
   const args = buildClaudeArgs();
   opts.signal?.throwIfAborted();
-  const output = await executeClaudeProcess(args, prompt, opts.timeout, opts.signal);
+  const output = await executeClaudeProcess(args, prompt, opts.timeout, opts.signal, opts.env);
   return parseClaudeResponse(output);
 }
 
@@ -111,6 +111,7 @@ async function executeClaudeProcess(
   prompt: string,
   timeout: number,
   signal?: AbortSignal,
+  extraEnv: Record<string, string> = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let stdout = '';
@@ -121,6 +122,7 @@ async function executeClaudeProcess(
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
+        ...extraEnv,
         // Ensure Claude uses the right settings
         NO_COLOR: '1', // Disable color output for easier parsing
       },

@@ -131,6 +131,9 @@ describe('test data and payments in flows', () => {
     expect(briefNeedsTestData('Add a shirt to the cart and check out')).toBe(true);
     expect(briefNeedsTestData('Sign up with a new account')).toBe(true);
     expect(briefNeedsTestData('Check that the homepage loads and the logo is visible')).toBe(false);
+    expect(briefNeedsTestData('Check the sort order of search results')).toBe(false);
+    expect(briefNeedsTestData('Log in in order to see the dashboard')).toBe(false);
+    expect(briefNeedsTestData('Place an order for a shirt')).toBe(true);
   });
 
   it('passes the switches and the Mailosaur inbox into the run config', async () => {
