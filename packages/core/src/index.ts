@@ -134,3 +134,7 @@ export {
   type WorkspaceRole,
   type WorkspacePermission,
 } from './workspaces.js';
+
+// Audit log
+export { AUDIT_RETENTION_DAYS, recordAudit, setAuditActor, changedFields, pruneAuditEvents } from './audit.js';
+export type { AuditActor, AuditActorType, AuditEntry } from './audit.js';

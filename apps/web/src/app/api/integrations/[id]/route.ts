@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
-import { schema, encryptSecret, buildIntegrationPreview } from '@qualyx/core';
+import { schema, encryptSecret, buildIntegrationPreview, changedFields } from '@qualyx/core';
+import { audit } from '@/lib/audit';
 import { and, eq, sql } from 'drizzle-orm';
 import { normalizeChannelConfig, validateChannelConfig } from '@/lib/integrations';
 
@@ -105,11 +106,26 @@ export async function PATCH(
     updates.configPreview = buildIntegrationPreview(existing.type, normalized);
   }
 
-  const [updated] = await db
-    .update(schema.integrations)
-    .set(updates)
-    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
-    .returning();
+  const updated = await db.transaction(async (tx) => {
+    const where = and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id));
+    // Read again under a lock, so a concurrent change cannot make the logged field list wrong.
+    const [before] = await tx.select().from(schema.integrations).where(where).for('update');
+    if (!before) return null;
+    const [row] = await tx.update(schema.integrations).set(updates).where(where).returning();
+    // Only field names: the config holds secrets.
+    const changed = changedFields(before, updates, ['updatedAt', 'configEncrypted', 'configPreview']);
+    if (parsed.data.config !== undefined) changed.push('config');
+    if (changed.length > 0) {
+      await audit(tx, access, request, {
+        action: 'integration.update',
+        targetType: 'integration',
+        targetId: id,
+        metadata: { name: row.name, type: row.type, changed },
+      });
+    }
+    return row;
+  });
+  if (!updated) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
 
   return NextResponse.json({
     id: updated.id,
@@ -143,15 +159,26 @@ export async function DELETE(
     const deleted = await tx
       .delete(schema.integrations)
       .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
-      .returning({ id: schema.integrations.id });
+      .returning({ id: schema.integrations.id, name: schema.integrations.name, type: schema.integrations.type });
     if (deleted.length === 0) return false;
     // Clean up any dangling references in scenario/schedule channel arrays
-    await tx.execute(
-      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
+    const scenarios = await tx.execute<{ id: string }>(
+      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id} RETURNING id`,
     );
-    await tx.execute(
-      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
+    const schedules = await tx.execute<{ id: string }>(
+      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id} RETURNING id`,
     );
+    await audit(tx, access, request, {
+      action: 'integration.delete',
+      targetType: 'integration',
+      targetId: id,
+      metadata: {
+        name: deleted[0].name,
+        type: deleted[0].type,
+        removedFromScenarioIds: scenarios.rows.map((r) => r.id),
+        removedFromScheduleIds: schedules.rows.map((r) => r.id),
+      },
+    });
     return true;
   });
   if (!found) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });

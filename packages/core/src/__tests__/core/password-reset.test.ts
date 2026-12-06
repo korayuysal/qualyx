@@ -105,6 +105,19 @@ describe('password reset against Postgres', () => {
     expect(rows[0].expiresAt.getTime()).toBe(now.getTime() + RESET_TOKEN_TTL_MS);
   });
 
+  it('logs the request and the password change with the client address', async () => {
+    const audited = deps({ store: createPasswordResetStore(db, { ip: '203.0.113.4' }) });
+    await requestPasswordReset('Ada@Example.com', audited);
+    await requestPasswordReset('nobody@example.com', audited);
+    expect((await resetPassword(tokenFromMail(sent[0]), 'a long new password', audited)).ok).toBe(true);
+
+    const events = await db.select().from(schema.auditEvents);
+    expect(events.map((e) => [e.action, e.actorType, e.actorUserId, e.targetId, e.ip]).sort()).toEqual([
+      ['user.password_changed', 'user', userId, userId, '203.0.113.4'],
+      ['user.password_reset_requested', 'system', null, userId, '203.0.113.4'],
+    ]);
+  });
+
   it('matches the email case-insensitively and prefers an exact match', async () => {
     await requestPasswordReset('ada@example.com', deps());
     expect(sent).toHaveLength(1);

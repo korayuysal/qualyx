@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db } from '@/lib/db';
+import { audit, auditActorForTriggers } from '@/lib/audit';
 import { enqueueRun } from '@/lib/queue';
 import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
@@ -90,7 +91,9 @@ export async function POST(request: Request) {
     `After verifying the application UI at ${parsed.url}, check for console errors, broken layouts, ` +
     `and capture a full-page screenshot PNG.`;
 
-  const [scenario] = await db
+  const { scenario, run } = await db.transaction(async (tx) => {
+    await auditActorForTriggers(tx, access, request);
+    const [scenario] = await tx
     .insert(schema.scenarios)
     .values({
       workspaceId: access.workspace.id,
@@ -107,8 +110,14 @@ export async function POST(request: Request) {
       updatedBy: access.userId ?? null,
     })
     .returning();
+    await audit(tx, access, request, {
+      action: 'scenario.create',
+      targetType: 'scenario',
+      targetId: scenario.id,
+      metadata: { name: scenario.name, via: 'qa_run', externalRef: parsed.external_ref ?? null },
+    });
 
-  const [run] = await db
+    const [run] = await tx
     .insert(schema.runs)
     .values({
       workspaceId: access.workspace.id,
@@ -126,6 +135,8 @@ export async function POST(request: Request) {
       },
     })
     .returning();
+    return { scenario, run };
+  });
 
   try {
     await enqueueRun({

@@ -3,7 +3,8 @@ import bcryptjs from 'bcryptjs';
 import { eq, and, isNull } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
-import { schema, validateNewPassword } from '@qualyx/core';
+import { recordAudit, schema, validateNewPassword } from '@qualyx/core';
+import { clientIp } from '@/lib/audit';
 
 class InviteTaken extends Error {}
 
@@ -62,6 +63,13 @@ export async function POST(request: Request) {
       await tx
         .insert(schema.workspaceMembers)
         .values({ workspaceId: invite.workspaceId, userId: created.id, role: invite.role });
+      await recordAudit(tx, { type: 'user', userId: created.id, ip: clientIp(request) }, {
+        workspaceId: invite.workspaceId,
+        action: 'user.register',
+        targetType: 'user',
+        targetId: created.id,
+        metadata: { email, role: invite.role, inviteId: invite.id },
+      });
       return created;
     });
     return NextResponse.json({ success: true, userId: user.id });

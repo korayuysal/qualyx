@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   }
 
   // Not awaited and the same answer either way: neither the response nor its timing reveals whether the account exists.
-  requestPasswordReset(body.data.email, passwordResetDeps()).catch((err) => {
+  requestPasswordReset(body.data.email, passwordResetDeps(request)).catch((err) => {
     console.error('[qualyx:password-reset] request failed:', err instanceof Error ? err.message : err);
   });
 

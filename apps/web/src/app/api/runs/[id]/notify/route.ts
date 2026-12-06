@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
+import { audit } from '@/lib/audit';
 import {
   schema,
   decryptSecret,
@@ -159,17 +160,26 @@ export async function POST(
     { forceSend: true, ignoreEnabled: bodyRes.data.force === true },
   );
 
-  const [delivery] = await db
-    .insert(schema.notificationDeliveries)
-    .values({
-      runId: run.id,
-      integrationId: integration.id,
-      channelType: integration.type,
-      channelName: integration.name,
-      status: outcome.status,
-      error: outcome.error ?? null,
-    })
-    .returning();
+  const delivery = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(schema.notificationDeliveries)
+      .values({
+        runId: run.id,
+        integrationId: integration.id,
+        channelType: integration.type,
+        channelName: integration.name,
+        status: outcome.status,
+        error: outcome.error ?? null,
+      })
+      .returning();
+    await audit(tx, access, request, {
+      action: 'run.notify',
+      targetType: 'run',
+      targetId: run.id,
+      metadata: { integrationId: integration.id, channelName: integration.name, status: outcome.status },
+    });
+    return row;
+  });
 
   return NextResponse.json(
     {

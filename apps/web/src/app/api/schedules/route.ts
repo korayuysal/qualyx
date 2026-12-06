@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
+import { audit } from '@/lib/audit';
 import { parseNaturalSchedule, schema } from '@qualyx/core';
 import { and, desc, eq } from 'drizzle-orm';
 import { validateCron, computeNextRunAt } from '@/lib/cron';
@@ -104,7 +105,8 @@ export async function POST(request: Request) {
 
   const nextRunAt = computeNextRunAt(cronExpression);
 
-  const [created] = await db
+  const created = await db.transaction(async (tx) => {
+    const [row] = await tx
     .insert(schema.schedules)
     .values({
       workspaceId: access.workspace.id,
@@ -117,6 +119,14 @@ export async function POST(request: Request) {
       createdBy: access.userId ?? null,
     })
     .returning();
+    await audit(tx, access, request, {
+      action: 'schedule.create',
+      targetType: 'schedule',
+      targetId: row.id,
+      metadata: { scenarioId, cronExpression: row.cronExpression, enabled: row.enabled },
+    });
+    return row;
+  });
 
   return NextResponse.json(
     {

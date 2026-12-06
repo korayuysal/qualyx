@@ -234,3 +234,26 @@ export const notificationDeliveries = pgTable('notification_deliveries', {
   index('idx_notification_deliveries_run_id').on(table.runId),
   index('idx_notification_deliveries_status').on(table.status),
 ]);
+
+// ============================================================
+// Audit log (migration 0006): append-only, kept for one year; runs and password changes are logged by triggers
+// ============================================================
+
+export const auditEvents = pgTable('audit_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  // No foreign keys: an event outlives what it describes.
+  workspaceId: uuid('workspace_id'),
+  actorType: text('actor_type', { enum: ['user', 'api_key', 'schedule', 'system'] }).notNull(),
+  actorUserId: uuid('actor_user_id'),
+  action: text('action').notNull(),
+  targetType: text('target_type'),
+  targetId: text('target_id'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  ip: text('ip'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('idx_audit_events_workspace_created').on(table.workspaceId, table.createdAt.desc()),
+  index('idx_audit_events_created_at').on(table.createdAt),
+  index('idx_audit_events_actor_user_id').on(table.actorUserId),
+  check('audit_events_actor_type_check', sql`${table.actorType} IN ('user', 'api_key', 'schedule', 'system')`),
+]);

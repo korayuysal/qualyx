@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
+import { audit } from '@/lib/audit';
 import { schema, deriveScenarioName, PromptScenarioBodySchema } from '@qualyx/core';
 import { parse as parseYaml } from 'yaml';
 import { eq } from 'drizzle-orm';
@@ -60,7 +61,8 @@ export async function POST(request: Request) {
     const { name, description, prompt, url } = parsed.data;
     const finalName = name ?? deriveScenarioName(prompt, url);
 
-    const [scenario] = await db
+    const scenario = await db.transaction(async (tx) => {
+      const [row] = await tx
       .insert(schema.scenarios)
       .values({
         workspaceId: access.workspace.id,
@@ -85,6 +87,14 @@ export async function POST(request: Request) {
         updatedBy: access.userId ?? null,
       })
       .returning();
+      await audit(tx, access, request, {
+        action: 'scenario.create',
+        targetType: 'scenario',
+        targetId: row.id,
+        metadata: { name: row.name },
+      });
+      return row;
+    });
 
     return NextResponse.json({ id: scenario.id }, { status: 201 });
   }
@@ -105,7 +115,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const [scenario] = await db
+    const scenario = await db.transaction(async (tx) => {
+      const [row] = await tx
       .insert(schema.scenarios)
       .values({
         workspaceId: access.workspace.id,
@@ -121,6 +132,14 @@ export async function POST(request: Request) {
         updatedBy: access.userId ?? null,
       })
       .returning();
+      await audit(tx, access, request, {
+        action: 'scenario.create',
+        targetType: 'scenario',
+        targetId: row.id,
+        metadata: { name: row.name },
+      });
+      return row;
+    });
 
     return NextResponse.json({ id: scenario.id }, { status: 201 });
   }

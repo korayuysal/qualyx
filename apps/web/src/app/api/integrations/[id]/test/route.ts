@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid } from '@/lib/http';
 import { db } from '@/lib/db';
+import { audit } from '@/lib/audit';
 import {
   schema,
   decryptSecret,
@@ -58,15 +59,23 @@ export async function POST(
   );
 
   const now = new Date();
-  await db
-    .update(schema.integrations)
-    .set({
-      lastTestedAt: now,
-      lastTestStatus: outcome.status === 'sent' ? 'ok' : 'error',
-      lastTestError: outcome.error ?? null,
-      updatedAt: now,
-    })
-    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)));
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.integrations)
+      .set({
+        lastTestedAt: now,
+        lastTestStatus: outcome.status === 'sent' ? 'ok' : 'error',
+        lastTestError: outcome.error ?? null,
+        updatedAt: now,
+      })
+      .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)));
+    await audit(tx, access, request, {
+      action: 'integration.test',
+      targetType: 'integration',
+      targetId: id,
+      metadata: { name: row.name, type: row.type, status: outcome.status },
+    });
+  });
 
   return NextResponse.json(
     {

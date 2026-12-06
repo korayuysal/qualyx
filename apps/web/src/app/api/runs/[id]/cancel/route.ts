@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { db } from '@/lib/db';
+import { auditActorForTriggers } from '@/lib/audit';
 import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
 import { isValidUuid } from '@/lib/http';
 import { schema } from '@qualyx/core';
@@ -31,14 +32,21 @@ export async function POST(
     return NextResponse.json({ error: 'Run is not running' }, { status: 400 });
   }
 
-  // Mark as cancelled in DB
-  await db
-    .update(schema.runs)
-    .set({
-      status: 'cancelled',
-      completedAt: new Date(),
-    })
-    .where(eq(schema.runs.id, runId));
+  // Mark as cancelled in DB; the run trigger logs it as done by the caller.
+  const cancelled = await db.transaction(async (tx) => {
+    await auditActorForTriggers(tx, access, request);
+    return tx
+      .update(schema.runs)
+      .set({
+        status: 'cancelled',
+        completedAt: new Date(),
+      })
+      .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')))
+      .returning({ id: schema.runs.id });
+  });
+  if (cancelled.length === 0) {
+    return NextResponse.json({ error: 'Run is not running' }, { status: 400 });
+  }
 
   // Cancel the pg-boss job (run ID matches job ID)
   try {

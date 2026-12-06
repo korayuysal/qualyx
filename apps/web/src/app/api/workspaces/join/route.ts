@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { and, eq, isNull } from 'drizzle-orm';
-import { schema } from '@qualyx/core';
+import { recordAudit, schema } from '@qualyx/core';
+import { actorOf } from '@/lib/audit';
 import { db } from '@/lib/db';
 import { sessionIdentity } from '@/lib/api-auth';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
@@ -50,6 +51,13 @@ export async function POST(request: Request) {
         .returning({ id: schema.inviteCodes.id });
       if (claimed.length === 0) throw new InviteTaken();
       await tx.insert(schema.workspaceMembers).values({ workspaceId: invite.workspaceId, userId, role: invite.role });
+      await recordAudit(tx, actorOf(identity, request), {
+        workspaceId: invite.workspaceId,
+        action: 'member.join',
+        targetType: 'user',
+        targetId: userId,
+        metadata: { role: invite.role, inviteId: invite.id },
+      });
     });
   } catch (err) {
     if (err instanceof InviteTaken) {

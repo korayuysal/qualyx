@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { eq, like, or } from 'drizzle-orm';
-import { schema, workspaceSlug } from '@qualyx/core';
+import { recordAudit, schema, workspaceSlug } from '@qualyx/core';
+import { actorOf } from '@/lib/audit';
 import { db } from '@/lib/db';
 import { verifyApiOrSession } from '@/lib/api-auth';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
@@ -55,6 +56,13 @@ export async function POST(request: Request) {
             .insert(schema.workspaceMembers)
             .values({ workspaceId: created.id, userId: identity.userId, role: 'admin' });
         }
+        await recordAudit(tx, actorOf(identity, request), {
+          workspaceId: created.id,
+          action: 'workspace.create',
+          targetType: 'workspace',
+          targetId: created.id,
+          metadata: { name, slug },
+        });
         return created;
       });
       return NextResponse.json(workspace, { status: 201 });

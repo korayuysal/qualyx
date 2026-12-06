@@ -5,6 +5,7 @@ import { isWorkspaceRole, schema } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
 import { requireWorkspace } from '@/lib/workspace';
+import { audit } from '@/lib/audit';
 
 const INVITE_DAYS = 7;
 
@@ -37,16 +38,26 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'role must be admin, editor, runner or viewer' }, { status: 400 });
   }
 
-  const [invite] = await db
-    .insert(schema.inviteCodes)
-    .values({
-      code: crypto.randomBytes(12).toString('base64url'),
-      workspaceId: gate.access.workspace.id,
-      role,
-      createdBy: gate.access.userId,
-      expiresAt: new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000),
-    })
-    .returning();
+  const invite = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(schema.inviteCodes)
+      .values({
+        code: crypto.randomBytes(12).toString('base64url'),
+        workspaceId: gate.access.workspace.id,
+        role,
+        createdBy: gate.access.userId,
+        expiresAt: new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000),
+      })
+      .returning();
+    // Never the code itself: it is a credential until used.
+    await audit(tx, gate.access, request, {
+      action: 'invite.create',
+      targetType: 'invite',
+      targetId: row.id,
+      metadata: { role, expiresAt: row.expiresAt?.toISOString() ?? null },
+    });
+    return row;
+  });
   return NextResponse.json(
     { id: invite.id, code: invite.code, role: invite.role, expiresAt: invite.expiresAt },
     { status: 201 },

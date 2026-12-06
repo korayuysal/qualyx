@@ -51,6 +51,7 @@ const ROUTES: Array<[string, string, () => Promise<Record<string, unknown>>, Rec
   ['GET', '/api/workspaces/invites', () => import('@/app/api/workspaces/invites/route')],
   ['POST', '/api/workspaces/invites', () => import('@/app/api/workspaces/invites/route')],
   ['DELETE', '/api/workspaces/invites/[id]', () => import('@/app/api/workspaces/invites/[id]/route'), { id: 'ID' }],
+  ['GET', '/api/audit', () => import('@/app/api/audit/route')],
 ];
 
 // Routes for workspace admins (and creating workspaces, for platform admins): an editor gets 403.
@@ -65,6 +66,7 @@ const ADMIN_ONLY = new Set([
   'GET /api/workspaces/invites',
   'POST /api/workspaces/invites',
   'DELETE /api/workspaces/invites/[id]',
+  'GET /api/audit',
 ]);
 
 describe('API routes refuse unauthenticated requests', () => {

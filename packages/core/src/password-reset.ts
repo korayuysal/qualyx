@@ -6,6 +6,7 @@ import { users, passwordResetTokens, integrations } from './db/schema.js';
 import { decryptSecret } from './crypto.js';
 import { createEmailSender, type EmailTransportConfig } from './integrations/email-transport.js';
 import { DEFAULT_WORKSPACE_ID } from './workspaces.js';
+import { recordAudit, setAuditActor } from './audit.js';
 
 export const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 export const RESET_RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -163,7 +164,8 @@ export async function resetPassword(
   return consumed ? { ok: true } : invalidToken;
 }
 
-export function createPasswordResetStore(db: QualyxPgDatabase): PasswordResetStore {
+/** `ip` is the client of this request, for the audit log. */
+export function createPasswordResetStore(db: QualyxPgDatabase, audit: { ip?: string | null } = {}): PasswordResetStore {
   return {
     async findUserIdByEmail(email) {
       const rows = await db
@@ -191,6 +193,12 @@ export function createPasswordResetStore(db: QualyxPgDatabase): PasswordResetSto
         if ((row?.count ?? 0) >= maxPerWindow) return false;
 
         await tx.insert(passwordResetTokens).values({ userId, tokenHash, expiresAt, createdAt: now });
+        await recordAudit(tx, { type: 'system', ip: audit.ip }, {
+          workspaceId: null,
+          action: 'user.password_reset_requested',
+          targetType: 'user',
+          targetId: userId,
+        });
         return true;
       });
     },
@@ -226,6 +234,8 @@ export function createPasswordResetStore(db: QualyxPgDatabase): PasswordResetSto
           .returning({ userId: passwordResetTokens.userId });
         if (!token) return false;
 
+        // The password trigger logs the change; this gives it the client's address.
+        await setAuditActor(tx, { type: 'user', userId: token.userId, ip: audit.ip });
         await tx
           .update(users)
           .set({ passwordHash, passwordChangedAt: now, updatedAt: now })
