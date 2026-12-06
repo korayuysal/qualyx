@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { enqueueRun } from '@/lib/queue';
+import { isPlainObject, isValidUuid, parseJsonBody } from '@/lib/http';
 import { schema } from '@qualyx/core';
 import { eq } from 'drizzle-orm';
 
@@ -9,10 +10,12 @@ export async function POST(request: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { scenarioId } = await request.json();
+  const bodyRes = await parseJsonBody(request);
+  if (!bodyRes.ok) return bodyRes.response;
+  const scenarioId = isPlainObject(bodyRes.data) ? bodyRes.data.scenarioId : undefined;
 
-  if (!scenarioId) {
-    return NextResponse.json({ error: 'scenarioId is required' }, { status: 400 });
+  if (!isValidUuid(scenarioId)) {
+    return NextResponse.json({ error: 'scenarioId must be a scenario id' }, { status: 400 });
   }
 
   // Verify scenario exists
@@ -37,8 +40,12 @@ export async function POST(request: Request) {
     })
     .returning();
 
-  // Enqueue a pg-boss job for the worker to pick up
-  await enqueueRun({ runId: run.id, scenarioId });
+  // Enqueue a pg-boss job for the worker to pick up; enqueueRun marks the run failed if that fails.
+  try {
+    await enqueueRun({ runId: run.id, scenarioId });
+  } catch {
+    return NextResponse.json({ error: 'The run could not be queued', runId: run.id }, { status: 503 });
+  }
 
   return NextResponse.json({ runId: run.id }, { status: 201 });
 }

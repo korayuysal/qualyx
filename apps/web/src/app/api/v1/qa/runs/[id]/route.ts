@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { getScreenshotsRoot, verifyApiOrSession } from '@/lib/api-auth';
 import { schema } from '@qualyx/core';
+import { isValidUuid } from '@/lib/http';
 
 export async function GET(
   request: Request,
@@ -16,6 +17,7 @@ export async function GET(
   }
 
   const { id } = await context.params;
+  if (!isValidUuid(id)) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
   const [run] = await db
     .select()
     .from(schema.runs)

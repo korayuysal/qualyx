@@ -1,0 +1,16 @@
+# Throwaway Postgres for the browser E2E tests (npm run test:e2e). Data lives in memory and is gone when it stops.
+name: qualyx-e2e
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: qualyx
+      POSTGRES_PASSWORD: qualyx
+      POSTGRES_DB: qualyx_e2e_test  # the test guard only allows databases ending in _test
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "qualyx", "-d", "qualyx_e2e_test"]
+      interval: 1s
+      retries: 30

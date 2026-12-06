@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getBoss, JOB_RUN_SCENARIO } from '@/lib/queue';
+import { isValidUuid } from '@/lib/http';
 import { schema } from '@qualyx/core';
 import { eq } from 'drizzle-orm';
 
@@ -13,6 +14,7 @@ export async function POST(
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id: runId } = await params;
+  if (!isValidUuid(runId)) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
 
   // Fetch the run
   const [run] = await db

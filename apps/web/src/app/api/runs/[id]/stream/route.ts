@@ -1,4 +1,7 @@
+import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { verifyApiOrSession } from '@/lib/api-auth';
+import { isValidUuid } from '@/lib/http';
 import { schema } from '@qualyx/core';
 import { eq, asc } from 'drizzle-orm';
 
@@ -6,7 +9,11 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const identity = await verifyApiOrSession(request);
+  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   const { id: runId } = await params;
+  if (!isValidUuid(runId)) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
 
   const encoder = new TextEncoder();
   let closed = false;

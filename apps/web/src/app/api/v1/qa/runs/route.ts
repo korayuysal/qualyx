@@ -121,14 +121,19 @@ export async function POST(request: Request) {
     })
     .returning();
 
-  await enqueueRun({
-    runId: run.id,
-    scenarioId: scenario.id,
-    callbackUrl: parsed.callback_url,
-    callbackSecret: parsed.callback_secret,
-    externalRef: parsed.external_ref,
-    notificationChannelIds: parsed.notification_channel_ids,
-  });
+  try {
+    await enqueueRun({
+      runId: run.id,
+      scenarioId: scenario.id,
+      callbackUrl: parsed.callback_url,
+      callbackSecret: parsed.callback_secret,
+      externalRef: parsed.external_ref,
+      notificationChannelIds: parsed.notification_channel_ids,
+    });
+  } catch {
+    // enqueueRun has already marked the run failed.
+    return NextResponse.json({ error: 'The run could not be queued', run_id: run.id }, { status: 503 });
+  }
 
   const baseUrl = getAppBaseUrl();
   return NextResponse.json(

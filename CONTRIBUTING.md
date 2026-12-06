@@ -98,6 +98,17 @@ npm test -- --watch
 npm test -- src/core/parser.test.ts
 ```
 
+The suites:
+
+| Command | What it runs |
+| --- | --- |
+| `npm test -- --run` | Unit and integration tests of `packages/*` (core, CLI, worker). The worker's database tests use an in-process Postgres (PGlite). |
+| `npm run test:web` | The web app's API route tests in `apps/web/src/__tests__/`, against an in-process Postgres with every migration applied. Auth and pg-boss are faked. |
+| `npm run test:e2e` | Browser tests in `e2e/` with Playwright: the built web app and the real worker on a throwaway Postgres (`compose.e2e.yml`, needs Docker). A stand-in `claude` CLI (`e2e/bin/claude`) answers instead of the AI, so runs finish offline. `npm run test:e2e:down` stops the database. |
+
+Build core first (`npm run build -w packages/core`). Before the first E2E run, install the browser once: `npx playwright install chromium`.
+All suites go through `test-guard.mjs`, which refuses any database that is not local and named `*_test`.
+
 ### Writing Tests
 
 - Place test files next to the source file or in `__tests__/`
