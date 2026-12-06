@@ -58,6 +58,8 @@ describe('ssoConfig', () => {
   it('turns SSO off rather than allow every domain when the domain list is garbage', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(ssoConfig({ ...BASE_ENV, OIDC_ALLOWED_DOMAINS: ' @ , ' })).toBeNull();
+    expect(ssoConfig({ ...BASE_ENV, OIDC_ISSUER: 'login.example.com' })).toBeNull();
+    expect(ssoConfig({ ...BASE_ENV, OIDC_ISSUER: 'ftp://login.example.com' })).toBeNull();
     vi.restoreAllMocks();
   });
 });

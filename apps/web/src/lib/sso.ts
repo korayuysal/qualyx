@@ -30,6 +30,10 @@ export function ssoConfig(env: Record<string, string | undefined> = process.env)
   const clientId = env.OIDC_CLIENT_ID?.trim();
   const clientSecret = env.OIDC_CLIENT_SECRET?.trim();
   if (!issuer || !clientId || !clientSecret) return null;
+  if (!/^https?:\/\/[^/]/i.test(issuer) || !URL.canParse(issuer)) {
+    console.error('[sso] OIDC_ISSUER must be an http(s) URL; SSO is off');
+    return null;
+  }
   const role = env.OIDC_DEFAULT_ROLE?.trim().toLowerCase();
   const allowedDomains = (env.OIDC_ALLOWED_DOMAINS ?? '')
     .split(',')
