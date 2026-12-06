@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireWorkspace } from '@/lib/workspace';
-import { AUDIT_EXPORT_MAX, auditCsv, auditPageSize, parseAuditParams, queryAuditEvents } from '@/lib/audit-query';
+import { auditCsvStream, auditPageSize, parseAuditParams, queryAuditEvents } from '@/lib/audit-query';
 
 /**
  * The audit log of the current workspace, newest first, for its admins. `?scope=platform` gives events outside any
- * workspace (sign-ins, password changes) to platform admins. `?format=csv` downloads up to 50,000 matching events,
- * newest first, and sets X-Qualyx-Truncated when there were more.
+ * workspace (sign-ins, password changes) to platform admins. `?format=csv` downloads every matching event.
  */
 export async function GET(request: Request) {
   const gate = await requireWorkspace(request, 'manage');
@@ -22,12 +21,9 @@ export async function GET(request: Request) {
   const workspaceId = platform ? null : access.workspace.id;
 
   if (params.get('format') === 'csv') {
-    const rows = await queryAuditEvents({ ...parsed.filter, workspaceId, limit: AUDIT_EXPORT_MAX }, AUDIT_EXPORT_MAX);
     const name = platform ? 'platform' : access.workspace.slug;
-    return new NextResponse(auditCsv(rows), {
+    return new NextResponse(auditCsvStream({ ...parsed.filter, workspaceId }), {
       headers: {
-        // At the cap the oldest matching events are missing: narrow the dates and export again.
-        'x-qualyx-truncated': rows.length >= AUDIT_EXPORT_MAX ? 'true' : 'false',
         'content-type': 'text/csv; charset=utf-8',
         'content-disposition': `attachment; filename="qualyx-audit-${name}.csv"`,
       },

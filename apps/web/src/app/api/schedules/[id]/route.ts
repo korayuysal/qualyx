@@ -73,17 +73,20 @@ export async function PATCH(
     const [before] = await tx.select().from(schema.schedules).where(where).for('update');
     if (!before) return null;
     const [row] = await tx.update(schema.schedules).set(patch).where(where).returning();
-    await audit(tx, access, request, {
-      action: 'schedule.update',
-      targetType: 'schedule',
-      targetId: id,
-      metadata: {
-        scenarioId: row.scenarioId,
-        changed: changedFields(before, patch, ['updatedAt', 'nextRunAt']),
-        cronExpression: row.cronExpression,
-        enabled: row.enabled,
-      },
-    });
+    const changed = changedFields(before, patch, ['updatedAt', 'nextRunAt']);
+    if (changed.length > 0) {
+      await audit(tx, access, request, {
+        action: 'schedule.update',
+        targetType: 'schedule',
+        targetId: id,
+        metadata: {
+          scenarioId: row.scenarioId,
+          changed,
+          cronExpression: row.cronExpression,
+          enabled: row.enabled,
+        },
+      });
+    }
     return row;
   });
 

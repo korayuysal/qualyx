@@ -27,6 +27,7 @@ async function changeMember(access: WorkspaceAccess, request: Request, userId: s
         .where(and(eq(schema.workspaceMembers.workspaceId, workspaceId), eq(schema.workspaceMembers.role, 'admin')));
       if (admins <= 1) throw new LastAdmin();
     }
+    if (role === member.role) return; // nothing to change or log
     if (role) await tx.update(schema.workspaceMembers).set({ role }).where(where);
     else await tx.delete(schema.workspaceMembers).where(where);
     await audit(tx, access, request, {

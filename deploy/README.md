@@ -34,7 +34,7 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
 
 - Audit log (Audit log page, workspace admins; `GET /api/audit`, `?format=csv` to export): every change, run,
   sign-up, sign-in and failed sign-in to an existing account, with who, when and the client IP (the right-most
-  `X-Forwarded-For` entry, which Caddy sets). CSV export is capped at 50,000 rows (header `X-Qualyx-Truncated`). Kept 365 days; the worker
+  `X-Forwarded-For` entry, which Caddy sets). Kept 365 days; the worker
   deletes older events daily, and the database refuses to change or delete newer ones. Platform admins see sign-ins
   with "Accounts" scope (`?scope=platform`).
 

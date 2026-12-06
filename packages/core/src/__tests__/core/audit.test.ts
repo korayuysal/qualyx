@@ -134,6 +134,16 @@ describe('audit events are append-only', () => {
     expect((await events()).map((e) => e.action).sort()).toEqual(['edge', 'new']);
     expect(await pruneAuditEvents(db)).toBe(0);
   });
+
+  it('prunes in batches until nothing old is left', async () => {
+    await client.exec(`
+      INSERT INTO audit_events (actor_type, action, created_at)
+      SELECT 'system', 'old', now() - interval '400 days' FROM generate_series(1, 7);
+      INSERT INTO audit_events (actor_type, action) VALUES ('system', 'new');
+    `);
+    expect(await pruneAuditEvents(db, 3)).toBe(7);
+    expect((await events()).map((e) => e.action)).toEqual(['new']);
+  });
 });
 
 describe('recordAudit', () => {

@@ -21,7 +21,8 @@ export interface AuditFilter {
 export type AuditRow = Awaited<ReturnType<typeof queryAuditEvents>>[number];
 
 export const AUDIT_PAGE_MAX = 200;
-export const AUDIT_EXPORT_MAX = 50_000;
+/** Rows read per query while streaming a CSV export. */
+export const AUDIT_EXPORT_BATCH = 5_000;
 
 export function auditPageSize(limit: number | undefined, max = AUDIT_PAGE_MAX): number {
   return Math.min(Math.max(1, Math.floor(limit ?? 50)), max);
@@ -110,8 +111,9 @@ function csvCell(value: unknown): string {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-export function auditCsv(rows: AuditRow[]): string {
-  const header = ['time', 'action', 'actor_type', 'actor_user_id', 'actor_email', 'target_type', 'target_id', 'ip', 'details'];
+export const AUDIT_CSV_HEADER = 'time,action,actor_type,actor_user_id,actor_email,target_type,target_id,ip,details\r\n';
+
+export function auditCsvLines(rows: AuditRow[]): string {
   const lines = rows.map((r) =>
     [
       r.createdAt.toISOString(),
@@ -127,5 +129,24 @@ export function auditCsv(rows: AuditRow[]): string {
       .map(csvCell)
       .join(','),
   );
-  return [header.join(','), ...lines].join('\r\n') + '\r\n';
+  return lines.map((l) => `${l}\r\n`).join('');
+}
+
+/** Every matching event as CSV, newest first, read in batches so a year of a busy workspace fits in memory. */
+export function auditCsvStream(filter: AuditFilter, batchSize = AUDIT_EXPORT_BATCH): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let before = filter.before ?? null;
+  let started = false;
+  return new ReadableStream({
+    async pull(controller) {
+      if (!started) {
+        started = true;
+        controller.enqueue(encoder.encode(AUDIT_CSV_HEADER));
+      }
+      const rows = await queryAuditEvents({ ...filter, before, limit: batchSize }, batchSize);
+      if (rows.length > 0) controller.enqueue(encoder.encode(auditCsvLines(rows)));
+      if (rows.length < batchSize) controller.close();
+      else before = rows[rows.length - 1].id;
+    },
+  });
 }

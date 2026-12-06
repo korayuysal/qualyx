@@ -1,4 +1,4 @@
-import { lte, sql } from 'drizzle-orm';
+import { inArray, lte, sql } from 'drizzle-orm';
 import { auditEvents } from './db/schema.js';
 import type { QualyxPgDatabase } from './password-reset.js';
 
@@ -61,11 +61,18 @@ export function changedFields(before: Record<string, unknown>, updates: Record<s
 }
 
 /** Delete events past the retention period. Returns how many were deleted. */
-export async function pruneAuditEvents(db: QualyxPgDatabase): Promise<number> {
-  // The database clock, as in the delete guard: a worker clock running ahead would otherwise make it refuse.
-  const deleted = await db
-    .delete(auditEvents)
-    .where(lte(auditEvents.createdAt, sql`now() - make_interval(days => ${AUDIT_RETENTION_DAYS})`))
-    .returning({ id: auditEvents.id });
-  return deleted.length;
+export async function pruneAuditEvents(db: QualyxPgDatabase, batchSize = 10_000): Promise<number> {
+  let total = 0;
+  // Small batches: a first run after a long outage must not hold one huge transaction.
+  for (;;) {
+    // The database clock, as in the delete guard: a worker clock running ahead would otherwise make it refuse.
+    const expired = db
+      .select({ id: auditEvents.id })
+      .from(auditEvents)
+      .where(lte(auditEvents.createdAt, sql`now() - make_interval(days => ${AUDIT_RETENTION_DAYS})`))
+      .limit(batchSize);
+    const deleted = await db.delete(auditEvents).where(inArray(auditEvents.id, expired)).returning({ id: auditEvents.id });
+    total += deleted.length;
+    if (deleted.length < batchSize) return total;
+  }
 }

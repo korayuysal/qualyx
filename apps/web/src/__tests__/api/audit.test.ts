@@ -221,6 +221,30 @@ describe('changes are logged with who, what and where', () => {
     }
   });
 
+  it('runs started by a signed-in user through the v1 API and MCP name that user and address', async () => {
+    const user = await signInAs();
+    expect((await qaRuns.POST(request('/x', json({ url: 'https://shop.example.com', task_description: 'Buy a shirt' })))).status).toBe(201);
+    expect((await flows.POST(request('/x', json({ brief: 'Check https://shop.example.com', run_now: true })))).status).toBe(201);
+    const tool = await mcp.POST(request('/x', json({
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'qualyx.run_qa_test', arguments: { url: 'https://shop.example.com', task_description: 'Buy' } },
+    })));
+    expect((await tool.json()).error).toBeUndefined();
+    const started = await events({ action: 'run.started' });
+    expect(started.map((e) => [e.actorType, e.actorUserId, e.ip])).toEqual([
+      ['user', user.id, '203.0.113.9'], ['user', user.id, '203.0.113.9'], ['user', user.id, '203.0.113.9'],
+    ]);
+  });
+
+  it('a change that changes nothing is not logged', async () => {
+    const admin = await signInAs('admin');
+    const sc = await addScenario();
+    const viewer = await signInAs('member', { [WS]: 'viewer' });
+    state.session = { user: { id: admin.id, email: admin.email, name: admin.name, role: 'admin' } };
+    await scenario.PATCH(request('/x', { body: { name: 'Checkout' }, method: 'PATCH' }), params({ id: sc.id }));
+    expect((await member.PATCH(request('/x', { body: { role: 'viewer' }, method: 'PATCH' }), params({ userId: viewer.id }))).status).toBe(200);
+    expect(await events()).toEqual([]);
+  });
+
   it('MCP calls by a signed-in user are credited to that user', async () => {
     const user = await signInAs();
     const sc = await addScenario();
@@ -433,10 +457,19 @@ describe('GET /api/audit', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/csv');
     expect(res.headers.get('content-disposition')).toContain('qualyx-audit-default.csv');
-    expect(res.headers.get('x-qualyx-truncated')).toBe('false');
     const [header, line] = (await res.text()).trim().split('\r\n');
     expect(header).toBe('time,action,actor_type,actor_user_id,actor_email,target_type,target_id,ip,details');
     expect(line).toBe(`2026-11-01T10:00:00.000Z,scenario.create,system,,,,"'=HYPERLINK(""http://evil"")",'+1-2,{}`);
+  });
+
+  it('exports every event, reading in batches', async () => {
+    const { auditCsvStream } = await import('@/lib/audit-query');
+    for (let i = 0; i < 5; i++) await seed(WS, `run.e${i}`, `2026-11-0${i + 1}T10:00:00Z`);
+    await seed(null, 'user.login', '2026-11-01T10:00:00Z');
+    const text = await new Response(auditCsvStream({ workspaceId: WS }, 2)).text();
+    const lines = text.trim().split('\r\n');
+    expect(lines).toHaveLength(6);
+    expect(lines.slice(1).map((l) => l.split(',')[1])).toEqual(['run.e4', 'run.e3', 'run.e2', 'run.e1', 'run.e0']);
   });
 
   it('names the actor with their email', async () => {

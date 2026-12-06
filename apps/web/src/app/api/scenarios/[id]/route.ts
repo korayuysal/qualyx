@@ -150,12 +150,15 @@ export async function PATCH(
     const [before] = await tx.select().from(schema.scenarios).where(where).for('update');
     if (!before) return null;
     const [row] = await tx.update(schema.scenarios).set(updates).where(where).returning();
-    await audit(tx, access, request, {
-      action: 'scenario.update',
-      targetType: 'scenario',
-      targetId: id,
-      metadata: { name: row.name, changed: changedFields(before, updates, ['updatedAt', 'updatedBy']) },
-    });
+    const changed = changedFields(before, updates, ['updatedAt', 'updatedBy']);
+    if (changed.length > 0) {
+      await audit(tx, access, request, {
+        action: 'scenario.update',
+        targetType: 'scenario',
+        targetId: id,
+        metadata: { name: row.name, changed },
+      });
+    }
     return row;
   });
 

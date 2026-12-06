@@ -115,12 +115,14 @@ export async function PATCH(
     // Only field names: the config holds secrets.
     const changed = changedFields(before, updates, ['updatedAt', 'configEncrypted', 'configPreview']);
     if (parsed.data.config !== undefined) changed.push('config');
-    await audit(tx, access, request, {
-      action: 'integration.update',
-      targetType: 'integration',
-      targetId: id,
-      metadata: { name: row.name, type: row.type, changed },
-    });
+    if (changed.length > 0) {
+      await audit(tx, access, request, {
+        action: 'integration.update',
+        targetType: 'integration',
+        targetId: id,
+        metadata: { name: row.name, type: row.type, changed },
+      });
+    }
     return row;
   });
   if (!updated) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
