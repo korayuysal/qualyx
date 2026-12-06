@@ -28,7 +28,7 @@ describe('POST /api/auth/register', () => {
     const [user] = await state.db.select().from(schema.users).where(eq(schema.users.email, account.email));
     expect(user.role).toBe('member');
     expect(user.passwordHash).not.toContain(account.password);
-    expect(await bcryptjs.compare(account.password, user.passwordHash)).toBe(true);
+    expect(await bcryptjs.compare(account.password, user.passwordHash ?? '')).toBe(true);
     const [invite] = await state.db.select().from(schema.inviteCodes);
     expect(invite.usedBy).toBe(user.id);
   });

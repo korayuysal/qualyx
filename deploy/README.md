@@ -38,6 +38,17 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
   deletes older events daily, and the database refuses to change or delete newer ones. Platform admins see sign-ins
   with "Accounts" scope (`?scope=platform`).
 
+- Single sign-on (OIDC): set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (see `.env.example`) and register
+  the redirect URI `https://<DOMAIN>/api/auth/callback/oidc`. The login page then shows "Sign in with ...". The
+  email and `email_verified` come from the ID token, or from the provider's userinfo endpoint when the ID token has no
+  email. SSO is refused for emails the provider does not mark verified,
+  unless it never sends the claim and `OIDC_TRUST_EMAIL=true`. A first SSO sign-in takes over the existing user with
+  that email (removing their password and ending their sessions) or creates a user without a password, who joins with
+  an invite code or `OIDC_DEFAULT_WORKSPACE`. SSO sessions last `OIDC_SESSION_HOURS` (12). Accounts are keyed by
+  issuer and subject: changing `OIDC_ISSUER` means everyone links again by email. Keep password sign-in on until an
+  admin has signed in through SSO once, then set `QUALYX_PASSWORD_LOGIN=off` to require SSO (it is ignored while SSO
+  is not configured). To undo, remove that line and restart web.
+
 - Password reset ("Forgot password?" on the login page) sends through the enabled Email integration
   (Integrations page of the Default workspace; the default one if there are several). Links expire after 30 minutes.
   Provider SMTP or Cloudflare Email Sending (account ID + API token with Email Sending permission; the from

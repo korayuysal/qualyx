@@ -44,7 +44,7 @@ describe('password reset routes', () => {
 
     expect(res.status).toBe(200);
     const updated = await passwordHash(user.id);
-    expect(await bcryptjs.compare(NEW_PASSWORD, updated.passwordHash)).toBe(true);
+    expect(await bcryptjs.compare(NEW_PASSWORD, updated.passwordHash ?? '')).toBe(true);
     expect(updated.passwordChangedAt).not.toBeNull();
 
     const again = await reset.POST(request('/x', { body: { token: 'good-token', password: 'yet another password!' } }));
@@ -56,7 +56,7 @@ describe('password reset routes', () => {
 
     expect((await reset.POST(request('/x', { body: { token: 'old-token', password: NEW_PASSWORD } }))).status).toBe(400);
     expect((await reset.POST(request('/x', { body: { token: 'made-up', password: NEW_PASSWORD } }))).status).toBe(400);
-    expect(await bcryptjs.compare('old password', (await passwordHash(user.id)).passwordHash)).toBe(true);
+    expect(await bcryptjs.compare('old password', (await passwordHash(user.id)).passwordHash ?? '')).toBe(true);
   });
 
   it('refuses bodies that are not JSON objects', async () => {

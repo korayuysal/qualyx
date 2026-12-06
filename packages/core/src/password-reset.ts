@@ -168,10 +168,11 @@ export async function resetPassword(
 export function createPasswordResetStore(db: QualyxPgDatabase, audit: { ip?: string | null } = {}): PasswordResetStore {
   return {
     async findUserIdByEmail(email) {
+      // Users without a password sign in through SSO; a reset link must not give them a way around it.
       const rows = await db
         .select({ id: users.id, email: users.email })
         .from(users)
-        .where(sql`lower(${users.email}) = lower(${email})`);
+        .where(and(sql`lower(${users.email}) = lower(${email})`, isNotNull(users.passwordHash)));
       return (rows.find((r) => r.email === email) ?? rows[0])?.id ?? null;
     },
 

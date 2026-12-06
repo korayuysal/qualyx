@@ -9,7 +9,11 @@ type Executor = Pick<typeof appDb, 'insert' | 'execute'>;
  * that proxy appended. Entries left of it come from the client and can be forged.
  */
 export function clientIp(request: Request): string | null {
-  const hops = request.headers.get('x-forwarded-for')?.split(',').map((h) => h.trim()).filter(Boolean) ?? [];
+  return clientIpFromHeaders(request.headers);
+}
+
+export function clientIpFromHeaders(headers: Pick<Headers, 'get'>): string | null {
+  const hops = headers.get('x-forwarded-for')?.split(',').map((h) => h.trim()).filter(Boolean) ?? [];
   return hops.at(-1) ?? null;
 }
 

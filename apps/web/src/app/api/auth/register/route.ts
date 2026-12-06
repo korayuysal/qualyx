@@ -5,10 +5,17 @@ import { db } from '@/lib/db';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
 import { recordAudit, schema, validateNewPassword } from '@qualyx/core';
 import { clientIp } from '@/lib/audit';
+import { passwordLoginEnabled } from '@/lib/sso';
 
 class InviteTaken extends Error {}
 
 export async function POST(request: Request) {
+  if (!passwordLoginEnabled()) {
+    return NextResponse.json(
+      { error: 'Accounts are created through single sign-on: sign in with SSO, then enter the invite code' },
+      { status: 403 },
+    );
+  }
   const bodyRes = await parseJsonBody(request);
   if (!bodyRes.ok) return bodyRes.response;
   const body = isPlainObject(bodyRes.data) ? bodyRes.data : {};

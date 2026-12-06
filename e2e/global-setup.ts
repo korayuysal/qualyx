@@ -4,6 +4,7 @@ import path from 'node:path';
 import bcryptjs from 'bcryptjs';
 import pg from 'pg';
 import { ADMIN, DEFAULT_WORKSPACE_ID, MEMBER, ROOT, appEnv } from './env';
+import { startOidcProvider } from './oidc-provider';
 
 /** Wipe the throwaway database, apply every migration like the deploy script does, and seed two users. */
 async function resetDatabase() {
@@ -73,8 +74,12 @@ export default async function globalSetup() {
   fs.mkdirSync(path.join(ROOT, 'test-results'), { recursive: true });
   fs.mkdirSync(appEnv.QUALYX_SCREENSHOTS_DIR, { recursive: true });
   await resetDatabase();
+  const idp = await startOidcProvider();
   const worker = await startWorker();
 
   // Playwright runs the returned function as the global teardown.
-  return () => stopWorker(worker);
+  return async () => {
+    await stopWorker(worker);
+    await new Promise((resolve) => idp.close(resolve));
+  };
 }
