@@ -42,6 +42,7 @@ export async function jwtCallback(
     return {
       ...token,
       id: linked.id,
+      sub: linked.id,
       role: linked.role,
       passwordChangedAt: linked.passwordChangedAt?.getTime() ?? 0,
       email: linked.email,

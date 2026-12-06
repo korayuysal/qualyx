@@ -39,11 +39,14 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
   with "Accounts" scope (`?scope=platform`).
 
 - Single sign-on (OIDC): set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (see `.env.example`) and register
-  the redirect URI `https://<DOMAIN>/api/auth/callback/oidc`. The login page then shows "Sign in with ...". A first SSO
-  sign-in links to the existing user with that email only if the provider marks the email verified (or
-  `OIDC_TRUST_EMAIL=true`); otherwise it creates a user without a password, who joins with an invite code or
-  `OIDC_DEFAULT_WORKSPACE`. Keep password sign-in on until an admin has signed in through SSO once, then set
-  `QUALYX_PASSWORD_LOGIN=off` to require SSO. To undo, remove that line and restart web.
+  the redirect URI `https://<DOMAIN>/api/auth/callback/oidc`. The login page then shows "Sign in with ...". The
+  provider must put `email` (and `email_verified`) in the ID token; SSO is refused for emails it does not mark verified,
+  unless it never sends the claim and `OIDC_TRUST_EMAIL=true`. A first SSO sign-in takes over the existing user with
+  that email (removing their password and ending their sessions) or creates a user without a password, who joins with
+  an invite code or `OIDC_DEFAULT_WORKSPACE`. SSO sessions last `OIDC_SESSION_HOURS` (12). Accounts are keyed by
+  issuer and subject: changing `OIDC_ISSUER` means everyone links again by email. Keep password sign-in on until an
+  admin has signed in through SSO once, then set `QUALYX_PASSWORD_LOGIN=off` to require SSO (it is ignored while SSO
+  is not configured). To undo, remove that line and restart web.
 
 - Password reset ("Forgot password?" on the login page) sends through the enabled Email integration
   (Integrations page of the Default workspace; the default one if there are several). Links expire after 30 minutes.

@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 function errorMessage(code: string | undefined): string {
   if (!code) return '';
   const reason = code.replace(/^sso_/, '');
-  if (code.startsWith('sso_') && reason in SSO_REFUSAL_MESSAGES) return SSO_REFUSAL_MESSAGES[reason as SsoRefusal];
+  if (code.startsWith('sso_') && Object.hasOwn(SSO_REFUSAL_MESSAGES, reason)) return SSO_REFUSAL_MESSAGES[reason as SsoRefusal];
   if (code === 'CredentialsSignin') return 'Invalid email or password';
   return 'Sign-in failed. Try again, or ask an admin.';
 }

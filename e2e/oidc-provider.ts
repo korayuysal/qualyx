@@ -70,6 +70,11 @@ export function startOidcProvider(): Promise<http.Server> {
       if (url.pathname === '/authorize') {
         const redirectUri = url.searchParams.get('redirect_uri') ?? '';
         if (url.searchParams.get('client_id') !== OIDC_CLIENT_ID || !nextUser) return send(res, 400, { error: 'invalid_request' });
+        // Strict like a real provider: the app must send PKCE, state and nonce.
+        for (const name of ['code_challenge', 'state', 'nonce']) {
+          if (!url.searchParams.get(name)) return send(res, 400, { error: 'invalid_request', error_description: `${name} missing` });
+        }
+        if (url.searchParams.get('code_challenge_method') !== 'S256') return send(res, 400, { error: 'invalid_request' });
         const code = crypto.randomBytes(16).toString('hex');
         codes.set(code, {
           claims: nextUser,
@@ -93,11 +98,9 @@ export function startOidcProvider(): Promise<http.Server> {
         const grant = codes.get(form.get('code') ?? '');
         codes.delete(form.get('code') ?? '');
         if (!grant || grant.redirectUri !== form.get('redirect_uri')) return send(res, 400, { error: 'invalid_grant' });
-        if (grant.challenge) {
-          const verifier = form.get('code_verifier') ?? '';
-          if (b64url(crypto.createHash('sha256').update(verifier).digest()) !== grant.challenge) {
-            return send(res, 400, { error: 'invalid_grant' });
-          }
+        const verifier = form.get('code_verifier') ?? '';
+        if (b64url(crypto.createHash('sha256').update(verifier).digest()) !== grant.challenge) {
+          return send(res, 400, { error: 'invalid_grant' });
         }
         const accessToken = crypto.randomBytes(16).toString('hex');
         accessTokens.set(accessToken, grant.claims);

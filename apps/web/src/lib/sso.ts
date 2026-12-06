@@ -31,15 +31,21 @@ export function ssoConfig(env: Record<string, string | undefined> = process.env)
   const clientSecret = env.OIDC_CLIENT_SECRET?.trim();
   if (!issuer || !clientId || !clientSecret) return null;
   const role = env.OIDC_DEFAULT_ROLE?.trim().toLowerCase();
+  const allowedDomains = (env.OIDC_ALLOWED_DOMAINS ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
+    .filter(Boolean);
+  if (env.OIDC_ALLOWED_DOMAINS?.trim() && allowedDomains.length === 0) {
+    // A list that parses to nothing must not quietly allow every domain.
+    console.error('[sso] OIDC_ALLOWED_DOMAINS has no valid domain; SSO is off');
+    return null;
+  }
   return {
     issuer,
     clientId,
     clientSecret,
     displayName: env.OIDC_DISPLAY_NAME?.trim() || 'SSO',
-    allowedDomains: (env.OIDC_ALLOWED_DOMAINS ?? '')
-      .split(',')
-      .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
-      .filter(Boolean),
+    allowedDomains,
     trustEmail: env.OIDC_TRUST_EMAIL === 'true',
     defaultWorkspace: env.OIDC_DEFAULT_WORKSPACE?.trim() || null,
     // Never admin by default: admins are made by other admins.
@@ -48,9 +54,13 @@ export function ssoConfig(env: Record<string, string | undefined> = process.env)
   };
 }
 
-/** Email and password sign-in, unless QUALYX_PASSWORD_LOGIN=off (SSO only). */
+/**
+ * Email and password sign-in, unless QUALYX_PASSWORD_LOGIN=off (SSO only). Without working SSO settings the switch
+ * is ignored: turning both off would lock everyone out.
+ */
 export function passwordLoginEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.QUALYX_PASSWORD_LOGIN?.trim().toLowerCase() !== 'off';
+  if (env.QUALYX_PASSWORD_LOGIN?.trim().toLowerCase() !== 'off') return true;
+  return ssoConfig(env) === null;
 }
 
 export interface SsoProfile {
@@ -60,7 +70,7 @@ export interface SsoProfile {
   name?: string | null;
 }
 
-export type SsoRefusal = 'no_email' | 'domain_not_allowed' | 'email_not_verified' | 'ambiguous_email';
+export type SsoRefusal = 'no_email' | 'domain_not_allowed' | 'email_not_verified' | 'ambiguous_email' | 'already_linked';
 export type SsoResult =
   | { ok: true; userId: string; outcome: 'returning' | 'linked' | 'created' }
   | { ok: false; reason: SsoRefusal; userId?: string };
@@ -71,6 +81,7 @@ export const SSO_REFUSAL_MESSAGES: Record<SsoRefusal, string> = {
   domain_not_allowed: 'Your email domain is not allowed to sign in here.',
   email_not_verified: 'Your sign-in provider did not confirm your email address. Ask an admin.',
   ambiguous_email: 'More than one account uses your email address. Ask an admin.',
+  already_linked: 'The account with your email belongs to another single sign-on user. Ask an admin.',
 };
 
 function domainOf(email: string) {
@@ -122,17 +133,27 @@ export async function resolveSsoUser(profile: SsoProfile, config: SsoConfig, act
           .returning({ userId: schema.userIdentities.userId });
         if (identity) return login(identity.userId, 'returning');
 
-        const verified = config.trustEmail || profile.emailVerified === true || profile.emailVerified === 'true';
+        // OIDC_TRUST_EMAIL covers providers that leave the claim out, never one that says false.
+        const claim = profile.emailVerified;
+        const verified = claim === true || claim === 'true' || (config.trustEmail && (claim === undefined || claim === null));
 
         const sameEmail = await tx
           .select({ id: schema.users.id, email: schema.users.email })
           .from(schema.users)
           .where(sql`lower(${schema.users.email}) = lower(${email})`);
-        const existing = sameEmail.find((u) => u.email === email) ?? (sameEmail.length === 1 ? sameEmail[0] : undefined);
-        if (sameEmail.length > 0 && !existing) return { ok: false, reason: 'ambiguous_email' };
+        if (sameEmail.length > 1) return { ok: false, reason: 'ambiguous_email' };
+        const existing = sameEmail[0];
         if (!verified) return { ok: false, reason: 'email_not_verified', userId: existing?.id };
 
         if (existing) {
+          // An address that moved at the provider to someone else must not reach the account of its old owner,
+          // who is already linked under their own subject.
+          const [linked] = await tx
+            .select({ subject: schema.userIdentities.subject })
+            .from(schema.userIdentities)
+            .where(and(eq(schema.userIdentities.provider, config.issuer), eq(schema.userIdentities.userId, existing.id)))
+            .limit(1);
+          if (linked) return { ok: false, reason: 'already_linked', userId: existing.id };
           await tx.insert(schema.userIdentities).values({ provider: config.issuer, subject: profile.subject, userId: existing.id, email });
           // The password was set by whoever registered the address, which Qualyx never verified: from now on the
           // account is the SSO user's alone. Removing it also ends every session made with it.
@@ -158,7 +179,11 @@ export async function resolveSsoUser(profile: SsoProfile, config: SsoConfig, act
         }
 
         const name = profile.name?.trim() || email.slice(0, email.indexOf('@'));
-        const [user] = await tx.insert(schema.users).values({ email, name: name.slice(0, 200), passwordHash: null }).returning();
+        // Lower-case, so a later sign-up with another capitalisation is caught as the same address.
+        const [user] = await tx
+          .insert(schema.users)
+          .values({ email: email.toLowerCase(), name: name.slice(0, 200), passwordHash: null })
+          .returning();
         await tx.insert(schema.userIdentities).values({ provider: config.issuer, subject: profile.subject, userId: user.id, email });
 
         let joined: { id: string; role: WorkspaceRole } | null = null;

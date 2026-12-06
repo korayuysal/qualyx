@@ -6,6 +6,7 @@ import {
   timestamp,
   jsonb,
   index,
+  uniqueIndex,
   uuid,
   check,
   primaryKey,
@@ -39,7 +40,7 @@ export const userIdentities = pgTable('user_identities', {
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   primaryKey({ columns: [table.provider, table.subject] }),
-  index('idx_user_identities_user_id').on(table.userId),
+  uniqueIndex('idx_user_identities_provider_user').on(table.provider, table.userId),
 ]);
 
 export const passwordResetTokens = pgTable('password_reset_tokens', {

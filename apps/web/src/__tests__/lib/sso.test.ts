@@ -50,7 +50,15 @@ describe('ssoConfig', () => {
   it('turns password sign-in off only when asked', () => {
     expect(passwordLoginEnabled({})).toBe(true);
     expect(passwordLoginEnabled({ QUALYX_PASSWORD_LOGIN: 'on' })).toBe(true);
-    expect(passwordLoginEnabled({ QUALYX_PASSWORD_LOGIN: ' OFF ' })).toBe(false);
+    expect(passwordLoginEnabled({ ...BASE_ENV, QUALYX_PASSWORD_LOGIN: ' OFF ' })).toBe(false);
+    // Without working SSO the switch would lock everyone out, so it is ignored.
+    expect(passwordLoginEnabled({ QUALYX_PASSWORD_LOGIN: 'off' })).toBe(true);
+  });
+
+  it('turns SSO off rather than allow every domain when the domain list is garbage', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(ssoConfig({ ...BASE_ENV, OIDC_ALLOWED_DOMAINS: ' @ , ' })).toBeNull();
+    vi.restoreAllMocks();
   });
 });
 
@@ -131,8 +139,14 @@ describe('resolveSsoUser', () => {
     expect(await state.db.select().from(schema.users)).toHaveLength(1);
   });
 
-  it('trusts emails from providers that do not say, when told to', async () => {
+  it('trusts emails from providers that do not say, when told to, but never an explicit false', async () => {
     const existing = await addUser('ana@example.com');
+    for (const claim of [false, 'false']) {
+      expect(await resolveSsoUser({ subject: 'sub-a', email: 'ana@example.com', emailVerified: claim }, config({ OIDC_TRUST_EMAIL: 'true' }))).toEqual({
+        ok: false,
+        reason: 'email_not_verified',
+      });
+    }
     expect(await resolveSsoUser({ subject: 'sub-a', email: 'ana@example.com' }, config({ OIDC_TRUST_EMAIL: 'true' }))).toEqual({
       ok: true,
       userId: existing.id,
@@ -140,16 +154,30 @@ describe('resolveSsoUser', () => {
     });
   });
 
-  it('refuses when two accounts differ only in case, unless the email matches one exactly', async () => {
+  it('refuses when two accounts differ only in case, even if one matches exactly', async () => {
     await addUser('Ana@example.com');
-    const lower = await addUser('ana@example.com');
-    expect(await resolveSsoUser({ subject: 's1', email: 'ANA@example.com', emailVerified: true }, config())).toEqual({
+    await addUser('ana@example.com');
+    for (const email of ['ANA@example.com', 'ana@example.com']) {
+      expect(await resolveSsoUser({ subject: 's1', email, emailVerified: true }, config())).toEqual({ ok: false, reason: 'ambiguous_email' });
+    }
+  });
+
+  it('stores new SSO users with a lower-case email', async () => {
+    const res = await resolveSsoUser({ subject: 's1', email: 'Mixed@Example.com', emailVerified: true }, config());
+    const [user] = await state.db.select().from(schema.users).where(eq(schema.users.id, (res as { userId: string }).userId));
+    expect(user.email).toBe('mixed@example.com');
+  });
+
+  it('does not attach a second subject to a user already linked at this provider', async () => {
+    const first = await resolveSsoUser({ subject: 'sub-a', email: 'a@example.com', emailVerified: true }, config());
+    // The provider gave the address to someone else.
+    expect(await resolveSsoUser({ subject: 'sub-b', email: 'a@example.com', emailVerified: true }, config())).toEqual({
       ok: false,
-      reason: 'ambiguous_email',
+      reason: 'already_linked',
     });
-    expect(await resolveSsoUser({ subject: 's1', email: 'ana@example.com', emailVerified: true }, config())).toMatchObject({
+    expect(await resolveSsoUser({ subject: 'sub-a', email: 'new-a@example.com', emailVerified: true }, config())).toMatchObject({
       ok: true,
-      userId: lower.id,
+      userId: (first as { userId: string }).userId,
     });
   });
 
@@ -194,7 +222,7 @@ describe('password sign-in with SSO', () => {
     await freshDatabase();
   });
   afterEach(() => {
-    delete process.env.QUALYX_PASSWORD_LOGIN;
+    for (const k of ['QUALYX_PASSWORD_LOGIN', ...Object.keys(BASE_ENV)]) delete process.env[k];
   });
 
   it('never lets an SSO-only user in with a password', async () => {
@@ -204,7 +232,7 @@ describe('password sign-in with SSO', () => {
   });
 
   it('refuses password sign-ups when sign-in is SSO only', async () => {
-    process.env.QUALYX_PASSWORD_LOGIN = 'off';
+    Object.assign(process.env, BASE_ENV, { QUALYX_PASSWORD_LOGIN: 'off' });
     await state.db.insert(schema.inviteCodes).values({ code: 'WELCOME', workspaceId: WS });
     const res = await register.POST(request('/x', { body: { email: 'a@example.com', name: 'A', password: 'correct horse battery', inviteCode: 'WELCOME' } }));
     expect(res.status).toBe(403);
@@ -234,7 +262,7 @@ describe('auth callbacks', () => {
     const t0 = Date.parse('2026-12-06T10:00:00Z');
 
     const token = await jwtCallback(cfg, { token: { sub: 'sub-1' }, account: { provider: 'oidc', providerAccountId: 'sub-1' } }, t0);
-    expect(token).toMatchObject({ id: userId, role: 'member', email: 'a@example.com', ssoExpiresAt: t0 + 2 * 3_600_000 });
+    expect(token).toMatchObject({ id: userId, sub: userId, role: 'member', email: 'a@example.com', ssoExpiresAt: t0 + 2 * 3_600_000 });
     expect(await jwtCallback(cfg, { token: token! }, t0 + 3_600_000)).toEqual(token);
     expect(await jwtCallback(cfg, { token: token! }, t0 + 2 * 3_600_000 + 1)).toBeNull();
     // An identity signIn did not create gets no session.
@@ -255,13 +283,13 @@ describe('passwords and SSO-only users', () => {
     await freshDatabase();
   });
   afterEach(() => {
-    delete process.env.QUALYX_PASSWORD_LOGIN;
+    for (const k of ['QUALYX_PASSWORD_LOGIN', ...Object.keys(BASE_ENV)]) delete process.env[k];
   });
 
   it('refuses password sign-in, reset links and resets when sign-in is SSO only', async () => {
     const bcryptjs = (await import('bcryptjs')).default;
     await addUser('a@example.com', await bcryptjs.hash('right password', 4));
-    process.env.QUALYX_PASSWORD_LOGIN = 'off';
+    Object.assign(process.env, BASE_ENV, { QUALYX_PASSWORD_LOGIN: 'off' });
     expect(await authorizeCredentials({ email: 'a@example.com', password: 'right password' }, request('/x'))).toBeNull();
     expect((await forgot.POST(request('/x', { body: { email: 'a@example.com' } }))).status).toBe(403);
     expect((await reset.POST(request('/x', { body: { token: 't', password: 'a long new password' } }))).status).toBe(403);
