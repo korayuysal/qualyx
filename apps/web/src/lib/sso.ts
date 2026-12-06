@@ -20,6 +20,8 @@ export interface SsoConfig {
   /** New SSO users join this workspace (id or slug) with defaultRole; without it they are asked for an invite code. */
   defaultWorkspace: string | null;
   defaultRole: WorkspaceRole;
+  /** SSO sessions end after this, so someone removed at the provider loses access within hours, not weeks. */
+  sessionHours: number;
 }
 
 /** SSO settings from the environment, or null when SSO is not set up. */
@@ -42,6 +44,7 @@ export function ssoConfig(env: Record<string, string | undefined> = process.env)
     defaultWorkspace: env.OIDC_DEFAULT_WORKSPACE?.trim() || null,
     // Never admin by default: admins are made by other admins.
     defaultRole: isWorkspaceRole(role) && role !== 'admin' ? role : 'viewer',
+    sessionHours: Math.min(Math.max(Number(env.OIDC_SESSION_HOURS) || 12, 1), 24 * 30),
   };
 }
 
@@ -66,8 +69,7 @@ export type SsoResult =
 export const SSO_REFUSAL_MESSAGES: Record<SsoRefusal, string> = {
   no_email: 'Your sign-in provider did not share an email address.',
   domain_not_allowed: 'Your email domain is not allowed to sign in here.',
-  email_not_verified:
-    'An account with your email already exists, and your provider did not confirm the email. Sign in with your password, or ask an admin.',
+  email_not_verified: 'Your sign-in provider did not confirm your email address. Ask an admin.',
   ambiguous_email: 'More than one account uses your email address. Ask an admin.',
 };
 
@@ -76,9 +78,9 @@ function domainOf(email: string) {
 }
 
 /**
- * Find or create the user for an SSO sign-in: by the linked identity first; else link the user with the same
- * email, only if the provider vouches for that email (otherwise anyone could claim an existing account);
- * else sign them up. Every outcome is audited.
+ * Find or create the user for an SSO sign-in: by the linked identity (issuer + subject) first. Otherwise the
+ * provider must vouch for the email, or anyone could claim an existing account or squat an address before its
+ * owner arrives; then link the user with that email, or sign them up. Every outcome is audited.
  */
 export async function resolveSsoUser(profile: SsoProfile, config: SsoConfig, actor: Pick<AuditActor, 'ip'> = {}): Promise<SsoResult> {
   const email = profile.email?.trim() ?? '';
@@ -116,9 +118,11 @@ export async function resolveSsoUser(profile: SsoProfile, config: SsoConfig, act
         const [identity] = await tx
           .update(schema.userIdentities)
           .set({ lastLoginAt: new Date(), email })
-          .where(and(eq(schema.userIdentities.provider, SSO_PROVIDER), eq(schema.userIdentities.subject, profile.subject)))
+          .where(and(eq(schema.userIdentities.provider, config.issuer), eq(schema.userIdentities.subject, profile.subject)))
           .returning({ userId: schema.userIdentities.userId });
         if (identity) return login(identity.userId, 'returning');
+
+        const verified = config.trustEmail || profile.emailVerified === true || profile.emailVerified === 'true';
 
         const sameEmail = await tx
           .select({ id: schema.users.id, email: schema.users.email })
@@ -126,24 +130,36 @@ export async function resolveSsoUser(profile: SsoProfile, config: SsoConfig, act
           .where(sql`lower(${schema.users.email}) = lower(${email})`);
         const existing = sameEmail.find((u) => u.email === email) ?? (sameEmail.length === 1 ? sameEmail[0] : undefined);
         if (sameEmail.length > 0 && !existing) return { ok: false, reason: 'ambiguous_email' };
+        if (!verified) return { ok: false, reason: 'email_not_verified', userId: existing?.id };
 
         if (existing) {
-          const verified = config.trustEmail || profile.emailVerified === true || profile.emailVerified === 'true';
-          if (!verified) return { ok: false, reason: 'email_not_verified', userId: existing.id };
-          await tx.insert(schema.userIdentities).values({ provider: SSO_PROVIDER, subject: profile.subject, userId: existing.id, email });
+          await tx.insert(schema.userIdentities).values({ provider: config.issuer, subject: profile.subject, userId: existing.id, email });
+          // The password was set by whoever registered the address, which Qualyx never verified: from now on the
+          // account is the SSO user's alone. Removing it also ends every session made with it.
+          const [old] = await tx
+            .select({ passwordHash: schema.users.passwordHash })
+            .from(schema.users)
+            .where(eq(schema.users.id, existing.id))
+            .for('update');
+          if (old?.passwordHash) {
+            await tx
+              .update(schema.users)
+              .set({ passwordHash: null, passwordChangedAt: new Date(), updatedAt: new Date() })
+              .where(eq(schema.users.id, existing.id));
+          }
           await recordAudit(tx, { type: 'user', userId: existing.id, ip: actor.ip }, {
             workspaceId: null,
             action: 'user.sso_linked',
             targetType: 'user',
             targetId: existing.id,
-            metadata: { email },
+            metadata: { email, passwordRemoved: Boolean(old?.passwordHash) },
           });
           return login(existing.id, 'linked');
         }
 
         const name = profile.name?.trim() || email.slice(0, email.indexOf('@'));
         const [user] = await tx.insert(schema.users).values({ email, name: name.slice(0, 200), passwordHash: null }).returning();
-        await tx.insert(schema.userIdentities).values({ provider: SSO_PROVIDER, subject: profile.subject, userId: user.id, email });
+        await tx.insert(schema.userIdentities).values({ provider: config.issuer, subject: profile.subject, userId: user.id, email });
 
         let joined: { id: string; role: WorkspaceRole } | null = null;
         if (config.defaultWorkspace) {
@@ -179,8 +195,8 @@ export async function resolveSsoUser(profile: SsoProfile, config: SsoConfig, act
   }
 }
 
-/** The user an SSO identity belongs to, for the session token. */
-export async function userForIdentity(subject: string) {
+/** The user an SSO identity of this issuer belongs to, for the session token. */
+export async function userForIdentity(issuer: string, subject: string) {
   const [row] = await db
     .select({
       id: schema.users.id,
@@ -191,7 +207,7 @@ export async function userForIdentity(subject: string) {
     })
     .from(schema.userIdentities)
     .innerJoin(schema.users, eq(schema.users.id, schema.userIdentities.userId))
-    .where(and(eq(schema.userIdentities.provider, SSO_PROVIDER), eq(schema.userIdentities.subject, subject)))
+    .where(and(eq(schema.userIdentities.provider, issuer), eq(schema.userIdentities.subject, subject)))
     .limit(1);
   return row ?? null;
 }

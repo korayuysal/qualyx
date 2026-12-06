@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { recordAudit, schema } from '@qualyx/core';
 import { db } from './db';
 import { clientIp } from './audit';
+import { passwordLoginEnabled } from './sso';
 
 /**
  * Sign-ins are logged outside any workspace. Failures only for existing accounts, and without what was typed:
@@ -26,7 +27,7 @@ async function logSignIn(ok: boolean, userId: string | null, ip: string | null) 
 
 /** Email and password check for the credentials provider; every attempt is logged. */
 export async function authorizeCredentials(credentials: Partial<Record<string, unknown>> | undefined, request: unknown) {
-  if (!credentials?.email || !credentials?.password) return null;
+  if (!credentials?.email || !credentials?.password || !passwordLoginEnabled()) return null;
   const email = String(credentials.email);
   const ip = request instanceof Request ? clientIp(request) : null;
 

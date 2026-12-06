@@ -132,6 +132,13 @@ describe('password reset against Postgres', () => {
     expect(await store.findUserIdByEmail('ADA@EXAMPLE.COM')).not.toBeNull();
   });
 
+  it('sends nothing to a user without a password: they sign in through SSO', async () => {
+    await db.update(schema.users).set({ passwordHash: null }).where(eq(schema.users.id, userId));
+    await requestPasswordReset('Ada@Example.com', deps());
+    expect(sent).toHaveLength(0);
+    expect(await tokenRows()).toHaveLength(0);
+  });
+
   it('sends nothing for an unknown email', async () => {
     await requestPasswordReset('nobody@example.com', deps());
     expect(sent).toHaveLength(0);

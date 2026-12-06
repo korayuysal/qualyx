@@ -29,9 +29,9 @@ export const users = pgTable('users', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** SSO accounts (migration 0007), linked to a user by the identity provider's subject. */
+/** SSO accounts (migration 0007), linked to a user by the provider's issuer URL and subject. */
 export const userIdentities = pgTable('user_identities', {
-  provider: text('provider').notNull(),
+  provider: text('provider').notNull(), // the issuer URL
   subject: text('subject').notNull(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   email: text('email'),

@@ -12,6 +12,9 @@ const register = await import('@/app/api/auth/register/route');
 
 const BASE_ENV = { OIDC_ISSUER: 'http://127.0.0.1:3199', OIDC_CLIENT_ID: 'qualyx', OIDC_CLIENT_SECRET: 'secret' };
 const config = (env: Record<string, string> = {}) => ssoConfig({ ...BASE_ENV, ...env })!;
+const { jwtCallback, signInCallback } = await import('@/lib/auth-callbacks');
+const forgot = await import('@/app/api/auth/forgot-password/route');
+const reset = await import('@/app/api/auth/reset-password/route');
 
 async function addUser(email: string, passwordHash: string | null = 'x') {
   const [u] = await state.db.insert(schema.users).values({ email, name: 'Existing', passwordHash }).returning();
@@ -57,7 +60,7 @@ describe('resolveSsoUser', () => {
   });
 
   it('signs up a new user without a password or workspace, and knows them next time', async () => {
-    const first = await resolveSsoUser({ subject: 'sub-1', email: 'new@example.com', name: 'New Person' }, config(), { ip: '203.0.113.5' });
+    const first = await resolveSsoUser({ subject: 'sub-1', email: 'new@example.com', name: 'New Person', emailVerified: true }, config(), { ip: '203.0.113.5' });
     expect(first).toMatchObject({ ok: true, outcome: 'created' });
     const userId = (first as { userId: string }).userId;
     const [user] = await state.db.select().from(schema.users).where(eq(schema.users.id, userId));
@@ -70,16 +73,46 @@ describe('resolveSsoUser', () => {
     const again = await resolveSsoUser({ subject: 'sub-1', email: 'renamed@example.com' }, config());
     expect(again).toEqual({ ok: true, userId, outcome: 'returning' });
     expect(await state.db.select().from(schema.users)).toHaveLength(1);
-    expect((await identities())[0]).toMatchObject({ provider: 'oidc', subject: 'sub-1', userId, email: 'renamed@example.com' });
+    expect((await identities())[0]).toMatchObject({ provider: BASE_ENV.OIDC_ISSUER, subject: 'sub-1', userId, email: 'renamed@example.com' });
     expect((await audit('user.login')).map((e) => e.metadata)).toEqual([{ method: 'sso', outcome: 'created' }, { method: 'sso' }]);
-    expect(await userForIdentity('sub-1')).toMatchObject({ id: userId, email: 'new@example.com' });
-    expect(await userForIdentity('sub-2')).toBeNull();
+    expect(await userForIdentity(BASE_ENV.OIDC_ISSUER, 'sub-1')).toMatchObject({ id: userId, email: 'new@example.com' });
+    expect(await userForIdentity(BASE_ENV.OIDC_ISSUER, 'sub-2')).toBeNull();
+    // The same subject at another provider is someone else.
+    expect(await userForIdentity('https://other.example', 'sub-1')).toBeNull();
   });
 
   it('names a user without a name after their email', async () => {
-    const res = await resolveSsoUser({ subject: 's', email: 'jo.doe@example.com' }, config());
+    const res = await resolveSsoUser({ subject: 's', email: 'jo.doe@example.com', emailVerified: true }, config());
     const [user] = await state.db.select().from(schema.users).where(eq(schema.users.id, (res as { userId: string }).userId));
     expect(user.name).toBe('jo.doe');
+  });
+
+  it('never creates an account for an email the provider did not confirm', async () => {
+    expect(await resolveSsoUser({ subject: 's1', email: 'ceo@example.com', emailVerified: false }, config())).toEqual({
+      ok: false,
+      reason: 'email_not_verified',
+    });
+    expect(await resolveSsoUser({ subject: 's1', email: 'ceo@example.com' }, config())).toMatchObject({ ok: false });
+    expect(await state.db.select().from(schema.users)).toEqual([]);
+  });
+
+  it('linking removes the old password and ends its sessions', async () => {
+    const existing = await addUser('ana@example.com', 'hash-set-by-whoever-registered');
+    await resolveSsoUser({ subject: 'sub-a', email: 'ana@example.com', emailVerified: true }, config());
+    const [user] = await state.db.select().from(schema.users).where(eq(schema.users.id, existing.id));
+    expect(user.passwordHash).toBeNull();
+    expect(user.passwordChangedAt).not.toBeNull();
+    expect((await audit('user.sso_linked'))[0].metadata).toEqual({ email: 'ana@example.com', passwordRemoved: true });
+  });
+
+  it('a new issuer with the same subjects does not reach old accounts', async () => {
+    const first = await resolveSsoUser({ subject: '1001', email: 'a@example.com', emailVerified: true }, config());
+    const other = await resolveSsoUser(
+      { subject: '1001', email: 'b@example.com', emailVerified: true },
+      config({ OIDC_ISSUER: 'https://other.example' }),
+    );
+    expect(other).toMatchObject({ ok: true, outcome: 'created' });
+    expect((other as { userId: string }).userId).not.toBe((first as { userId: string }).userId);
   });
 
   it('links an existing account only when the provider confirms the email', async () => {
@@ -126,10 +159,10 @@ describe('resolveSsoUser', () => {
     expect(await resolveSsoUser({ subject: 's1', email: 'eve@sub.example.com' }, cfg)).toEqual({ ok: false, reason: 'domain_not_allowed' });
     expect(await resolveSsoUser({ subject: 's1', email: null }, cfg)).toEqual({ ok: false, reason: 'no_email' });
     expect(await state.db.select().from(schema.users)).toEqual([]);
-    expect(await resolveSsoUser({ subject: 's1', email: 'ok@EXAMPLE.com' }, cfg)).toMatchObject({ ok: true, outcome: 'created' });
+    expect(await resolveSsoUser({ subject: 's1', email: 'ok@EXAMPLE.com', emailVerified: true }, cfg)).toMatchObject({ ok: true, outcome: 'created' });
 
     // A linked user whose domain is no longer allowed is refused too.
-    expect(await resolveSsoUser({ subject: 's1', email: 'ok@EXAMPLE.com' }, config({ OIDC_ALLOWED_DOMAINS: 'corp.example' }))).toEqual({
+    expect(await resolveSsoUser({ subject: 's1', email: 'ok@EXAMPLE.com', emailVerified: true }, config({ OIDC_ALLOWED_DOMAINS: 'corp.example' }))).toEqual({
       ok: false,
       reason: 'domain_not_allowed',
     });
@@ -137,21 +170,21 @@ describe('resolveSsoUser', () => {
 
   it('puts new users into the default workspace with the default role', async () => {
     const other = await addWorkspace('QA EU');
-    const res = await resolveSsoUser({ subject: 's1', email: 'a@example.com' }, config({ OIDC_DEFAULT_WORKSPACE: 'qa-eu', OIDC_DEFAULT_ROLE: 'runner' }));
+    const res = await resolveSsoUser({ subject: 's1', email: 'a@example.com', emailVerified: true }, config({ OIDC_DEFAULT_WORKSPACE: 'qa-eu', OIDC_DEFAULT_ROLE: 'runner' }));
     const userId = (res as { userId: string }).userId;
     const members = await state.db.select().from(schema.workspaceMembers).where(eq(schema.workspaceMembers.userId, userId));
     expect(members).toEqual([expect.objectContaining({ workspaceId: other.id, role: 'runner' })]);
     expect((await audit('user.register'))[0]).toMatchObject({ workspaceId: other.id, metadata: { role: 'runner' } });
 
     // By id as well; an unknown workspace leaves the user without one rather than failing the sign-in.
-    const byId = await resolveSsoUser({ subject: 's2', email: 'b@example.com' }, config({ OIDC_DEFAULT_WORKSPACE: WS }));
+    const byId = await resolveSsoUser({ subject: 's2', email: 'b@example.com', emailVerified: true }, config({ OIDC_DEFAULT_WORKSPACE: WS }));
     const [m] = await state.db
       .select()
       .from(schema.workspaceMembers)
       .where(and(eq(schema.workspaceMembers.userId, (byId as { userId: string }).userId), eq(schema.workspaceMembers.workspaceId, WS)));
     expect(m.role).toBe('viewer');
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect(await resolveSsoUser({ subject: 's3', email: 'c@example.com' }, config({ OIDC_DEFAULT_WORKSPACE: 'gone' }))).toMatchObject({ ok: true });
+    expect(await resolveSsoUser({ subject: 's3', email: 'c@example.com', emailVerified: true }, config({ OIDC_DEFAULT_WORKSPACE: 'gone' }))).toMatchObject({ ok: true });
     vi.restoreAllMocks();
   });
 });
@@ -176,5 +209,63 @@ describe('password sign-in with SSO', () => {
     const res = await register.POST(request('/x', { body: { email: 'a@example.com', name: 'A', password: 'correct horse battery', inviteCode: 'WELCOME' } }));
     expect(res.status).toBe(403);
     expect(await state.db.select().from(schema.users)).toEqual([]);
+  });
+});
+
+describe('auth callbacks', () => {
+  beforeEach(async () => {
+    await freshDatabase();
+  });
+
+  it('signIn passes other providers through and sends refusals back to the login page', async () => {
+    expect(await signInCallback(config(), { account: { provider: 'credentials' } }, null)).toBe(true);
+    expect(await signInCallback(null, { account: { provider: 'oidc' }, profile: { sub: 'x' } }, null)).toBe('/login?error=sso_failed');
+    expect(await signInCallback(config(), { account: { provider: 'oidc' }, profile: {} }, null)).toBe('/login?error=sso_failed');
+    expect(
+      await signInCallback(config({ OIDC_ALLOWED_DOMAINS: 'corp.example' }), { account: { provider: 'oidc' }, profile: { sub: 'x', email: 'a@b.example', email_verified: true } }, '203.0.113.1'),
+    ).toBe('/login?error=sso_domain_not_allowed');
+    expect(await signInCallback(config(), { account: { provider: 'oidc' }, profile: { sub: 'x', email: 'a@example.com', email_verified: true } }, null)).toBe(true);
+  });
+
+  it('jwt puts our user id in the token, not the provider id, and ends SSO sessions on time', async () => {
+    const cfg = config({ OIDC_SESSION_HOURS: '2' });
+    const res = await resolveSsoUser({ subject: 'sub-1', email: 'a@example.com', emailVerified: true }, cfg);
+    const userId = (res as { userId: string }).userId;
+    const t0 = Date.parse('2026-12-06T10:00:00Z');
+
+    const token = await jwtCallback(cfg, { token: { sub: 'sub-1' }, account: { provider: 'oidc', providerAccountId: 'sub-1' } }, t0);
+    expect(token).toMatchObject({ id: userId, role: 'member', email: 'a@example.com', ssoExpiresAt: t0 + 2 * 3_600_000 });
+    expect(await jwtCallback(cfg, { token: token! }, t0 + 3_600_000)).toEqual(token);
+    expect(await jwtCallback(cfg, { token: token! }, t0 + 2 * 3_600_000 + 1)).toBeNull();
+    // An identity signIn did not create gets no session.
+    expect(await jwtCallback(cfg, { token: {}, account: { provider: 'oidc', providerAccountId: 'unknown' } }, t0)).toBeNull();
+  });
+
+  it('jwt ends a session once linking removed the password it was made with', async () => {
+    const user = await addUser('ana@example.com');
+    const token = await jwtCallback(config(), { token: {}, user: { id: user.id, role: 'member', passwordChangedAt: 0 } });
+    expect(await jwtCallback(config(), { token: token! })).toEqual(token);
+    await resolveSsoUser({ subject: 's', email: 'ana@example.com', emailVerified: true }, config());
+    expect(await jwtCallback(config(), { token: token! })).toBeNull();
+  });
+});
+
+describe('passwords and SSO-only users', () => {
+  beforeEach(async () => {
+    await freshDatabase();
+  });
+  afterEach(() => {
+    delete process.env.QUALYX_PASSWORD_LOGIN;
+  });
+
+  it('refuses password sign-in, reset links and resets when sign-in is SSO only', async () => {
+    const bcryptjs = (await import('bcryptjs')).default;
+    await addUser('a@example.com', await bcryptjs.hash('right password', 4));
+    process.env.QUALYX_PASSWORD_LOGIN = 'off';
+    expect(await authorizeCredentials({ email: 'a@example.com', password: 'right password' }, request('/x'))).toBeNull();
+    expect((await forgot.POST(request('/x', { body: { email: 'a@example.com' } }))).status).toBe(403);
+    expect((await reset.POST(request('/x', { body: { token: 't', password: 'a long new password' } }))).status).toBe(403);
+    delete process.env.QUALYX_PASSWORD_LOGIN;
+    expect(await authorizeCredentials({ email: 'a@example.com', password: 'right password' }, request('/x'))).not.toBeNull();
   });
 });
