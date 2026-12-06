@@ -32,6 +32,11 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
   clients (the API key, MCP) pick one with the `X-Qualyx-Workspace` header (id or slug); without it they use the
   oldest workspace.
 
+- Audit log (Audit log page, workspace admins; `GET /api/audit`, `?format=csv` to export): every change, run,
+  sign-up and sign-in, with who, when and the client IP from Caddy's `X-Forwarded-For`. Kept 365 days; the worker
+  deletes older events daily, and the database refuses to change or delete newer ones. Platform admins see sign-ins
+  with "Accounts" scope (`?scope=platform`).
+
 - Password reset ("Forgot password?" on the login page) sends through the enabled Email integration
   (Integrations page of the Default workspace; the default one if there are several). Links expire after 30 minutes.
   Provider SMTP or Cloudflare Email Sending (account ID + API token with Email Sending permission; the from

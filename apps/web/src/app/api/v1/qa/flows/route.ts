@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
+import { audit, auditActorForTriggers } from '@/lib/audit';
 import { getBoss } from '@/lib/queue';
 import {
   HttpUrlSchema,
@@ -191,6 +192,7 @@ export async function POST(request: Request) {
 
   // Atomic transaction for scenario + optional schedule + optional run record
   const { scenario, createdSchedule, createdRun } = await db.transaction(async (tx) => {
+    await auditActorForTriggers(tx, access, request);
     const [sc] = await tx
       .insert(schema.scenarios)
       .values({
@@ -210,6 +212,12 @@ export async function POST(request: Request) {
         updatedBy: access.userId ?? null,
       })
       .returning();
+    await audit(tx, access, request, {
+      action: 'scenario.create',
+      targetType: 'scenario',
+      targetId: sc.id,
+      metadata: { name: sc.name, via: 'qa_flow' },
+    });
 
     let sched: typeof schema.schedules.$inferSelect | null = null;
     if (scheduleCron && nextRunAt && data.enable_schedule !== false) {
@@ -227,6 +235,12 @@ export async function POST(request: Request) {
         })
         .returning();
       sched = insertedSched;
+      await audit(tx, access, request, {
+        action: 'schedule.create',
+        targetType: 'schedule',
+        targetId: insertedSched.id,
+        metadata: { scenarioId: sc.id, cronExpression: scheduleCron, enabled: true, via: 'qa_flow' },
+      });
     }
 
     let runRow: typeof schema.runs.$inferSelect | null = null;

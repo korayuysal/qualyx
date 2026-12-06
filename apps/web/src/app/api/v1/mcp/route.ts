@@ -5,6 +5,7 @@ import { getScreenshotsRoot } from '@/lib/api-auth';
 import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
+import { audit, auditActorForTriggers } from '@/lib/audit';
 import { enqueueRun, getBoss } from '@/lib/queue';
 import { computeNextRunAt, validateCron } from '@/lib/cron';
 import {
@@ -274,6 +275,7 @@ export async function POST(request: Request) {
           : null;
 
       const { scenario, scheduleId, runId } = await db.transaction(async (tx) => {
+        await auditActorForTriggers(tx, access, request);
         const [sc] = await tx
           .insert(schema.scenarios)
           .values({
@@ -289,8 +291,16 @@ export async function POST(request: Request) {
             notifyOn: compiled.notifyOn,
             testDataEnabled: typeof args.test_data === 'boolean' ? args.test_data : compiled.testDataEnabled,
             paymentTestMode: args.payment_test_mode === true,
+            createdBy: access.userId ?? null,
+            updatedBy: access.userId ?? null,
           })
           .returning();
+        await audit(tx, access, request, {
+          action: 'scenario.create',
+          targetType: 'scenario',
+          targetId: sc.id,
+          metadata: { name: sc.name, via: 'mcp' },
+        });
 
         let schedId: string | null = null;
         if (validSchedule) {
@@ -304,16 +314,29 @@ export async function POST(request: Request) {
               notificationChannelIds: channelIds,
               enabled: true,
               nextRunAt: computeNextRunAt(validSchedule.cronExpression),
+              createdBy: access.userId ?? null,
             })
             .returning();
           schedId = sched.id;
+          await audit(tx, access, request, {
+            action: 'schedule.create',
+            targetType: 'schedule',
+            targetId: sched.id,
+            metadata: { scenarioId: sc.id, cronExpression: sched.cronExpression, enabled: true, via: 'mcp' },
+          });
         }
 
         let createdRunId: string | null = null;
         if (args.run_now === true) {
           const [run] = await tx
             .insert(schema.runs)
-            .values({ workspaceId: access.workspace.id, scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
+            .values({
+              workspaceId: access.workspace.id,
+              scenarioId: sc.id,
+              status: 'running',
+              triggeredBy: 'api',
+              triggeredByUser: access.userId ?? null,
+            })
             .returning();
           createdRunId = run.id;
         }
@@ -407,6 +430,7 @@ export async function POST(request: Request) {
           : compiled.prompt;
 
       const { scenario, run } = await db.transaction(async (tx) => {
+        await auditActorForTriggers(tx, access, request);
         const [sc] = await tx
           .insert(schema.scenarios)
           .values({
@@ -418,12 +442,26 @@ export async function POST(request: Request) {
             stepsJson: compiled.steps,
             validationsJson: validations,
             description: 'Triggered via Qualyx MCP',
+            createdBy: access.userId ?? null,
+            updatedBy: access.userId ?? null,
           })
           .returning();
+        await audit(tx, access, request, {
+          action: 'scenario.create',
+          targetType: 'scenario',
+          targetId: sc.id,
+          metadata: { name: sc.name, via: 'mcp' },
+        });
 
         const [r] = await tx
           .insert(schema.runs)
-          .values({ workspaceId: access.workspace.id, scenarioId: sc.id, status: 'running', triggeredBy: 'api' })
+          .values({
+            workspaceId: access.workspace.id,
+            scenarioId: sc.id,
+            status: 'running',
+            triggeredBy: 'api',
+            triggeredByUser: access.userId ?? null,
+          })
           .returning();
 
         return { scenario: sc, run: r };
@@ -509,18 +547,28 @@ export async function POST(request: Request) {
         });
       }
 
-      const [created] = await db
-        .insert(schema.schedules)
-        .values({
-          workspaceId: access.workspace.id,
-          scenarioId,
-          cronExpression: cron,
-          humanSchedule: parsed?.humanLabel ?? cron,
-          notificationChannelIds: channelIds,
-          enabled: true,
-          nextRunAt: computeNextRunAt(cron),
-        })
-        .returning();
+      const created = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(schema.schedules)
+          .values({
+            workspaceId: access.workspace.id,
+            scenarioId,
+            cronExpression: cron,
+            humanSchedule: parsed?.humanLabel ?? cron,
+            notificationChannelIds: channelIds,
+            enabled: true,
+            nextRunAt: computeNextRunAt(cron),
+            createdBy: access.userId ?? null,
+          })
+          .returning();
+        await audit(tx, access, request, {
+          action: 'schedule.create',
+          targetType: 'schedule',
+          targetId: row.id,
+          metadata: { scenarioId, cronExpression: cron, enabled: true, via: 'mcp' },
+        });
+        return row;
+      });
 
       return NextResponse.json({
         jsonrpc: '2.0',
@@ -812,13 +860,21 @@ export async function POST(request: Request) {
         { forceSend: true },
       );
 
-      await db.insert(schema.notificationDeliveries).values({
-        runId: run.id,
-        integrationId: integration.id,
-        channelType: integration.type,
-        channelName: integration.name,
-        status: outcome.status,
-        error: outcome.error ?? null,
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.notificationDeliveries).values({
+          runId: run.id,
+          integrationId: integration.id,
+          channelType: integration.type,
+          channelName: integration.name,
+          status: outcome.status,
+          error: outcome.error ?? null,
+        });
+        await audit(tx, access, request, {
+          action: 'run.notify',
+          targetType: 'run',
+          targetId: run.id,
+          metadata: { integrationId: integration.id, channelName: integration.name, status: outcome.status, via: 'mcp' },
+        });
       });
 
       return NextResponse.json({

@@ -2,6 +2,7 @@ import { createBoss, JOB_RUN_SCENARIO, JOB_SCHEDULE_TICK } from './queue.js';
 import { handleRunScenario, reportStoppedRun } from './handler.js';
 import { ensureScheduleTick, handleScheduleTick } from './schedules.js';
 import { checkStuckRuns, ensureRunQueue } from './watchdog.js';
+import { ensureAuditRetention, handleAuditRetention, JOB_AUDIT_RETENTION } from './audit-retention.js';
 
 async function main() {
   const boss = createBoss();
@@ -32,6 +33,9 @@ async function main() {
   );
   await ensureScheduleTick(boss);
   console.log(`Schedule tick registered (${JOB_SCHEDULE_TICK}).`);
+
+  await boss.work<object>(JOB_AUDIT_RETENTION, { batchSize: 1 }, () => handleAuditRetention());
+  await ensureAuditRetention(boss);
 
   // Graceful shutdown
   const shutdown = async () => {

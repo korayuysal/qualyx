@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
-import { schema, encryptSecret, buildIntegrationPreview } from '@qualyx/core';
+import { schema, encryptSecret, buildIntegrationPreview, changedFields } from '@qualyx/core';
+import { audit } from '@/lib/audit';
 import { and, eq, sql } from 'drizzle-orm';
 import { normalizeChannelConfig, validateChannelConfig } from '@/lib/integrations';
 
@@ -105,11 +106,25 @@ export async function PATCH(
     updates.configPreview = buildIntegrationPreview(existing.type, normalized);
   }
 
-  const [updated] = await db
-    .update(schema.integrations)
-    .set(updates)
-    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
-    .returning();
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(schema.integrations)
+      .set(updates)
+      .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
+      .returning();
+    if (!row) return null;
+    // Only field names: the config holds secrets.
+    const changed = changedFields(existing, updates, ['updatedAt', 'configEncrypted', 'configPreview']);
+    if (parsed.data.config !== undefined) changed.push('config');
+    await audit(tx, access, request, {
+      action: 'integration.update',
+      targetType: 'integration',
+      targetId: id,
+      metadata: { name: row.name, type: row.type, changed },
+    });
+    return row;
+  });
+  if (!updated) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
 
   return NextResponse.json({
     id: updated.id,
@@ -143,8 +158,14 @@ export async function DELETE(
     const deleted = await tx
       .delete(schema.integrations)
       .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
-      .returning({ id: schema.integrations.id });
+      .returning({ id: schema.integrations.id, name: schema.integrations.name, type: schema.integrations.type });
     if (deleted.length === 0) return false;
+    await audit(tx, access, request, {
+      action: 'integration.delete',
+      targetType: 'integration',
+      targetId: id,
+      metadata: { name: deleted[0].name, type: deleted[0].type },
+    });
     // Clean up any dangling references in scenario/schedule channel arrays
     await tx.execute(
       sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,

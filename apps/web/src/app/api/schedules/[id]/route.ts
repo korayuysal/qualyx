@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireWorkspace } from '@/lib/workspace';
 import { db } from '@/lib/db';
-import { schema } from '@qualyx/core';
+import { changedFields, schema } from '@qualyx/core';
+import { audit } from '@/lib/audit';
 import { and, eq } from 'drizzle-orm';
 import { validateCron, computeNextRunAt } from '@/lib/cron';
 import { isPlainObject, isValidUuid, parseJsonBody } from '@/lib/http';
@@ -67,11 +68,24 @@ export async function PATCH(
     patch.enabled = enabled;
   }
 
-  const [updated] = await db
-    .update(schema.schedules)
-    .set(patch)
-    .where(and(eq(schema.schedules.id, id), eq(schema.schedules.workspaceId, access.workspace.id)))
-    .returning();
+  const updated = await db.transaction(async (tx) => {
+    const where = and(eq(schema.schedules.id, id), eq(schema.schedules.workspaceId, access.workspace.id));
+    const [before] = await tx.select().from(schema.schedules).where(where).for('update');
+    if (!before) return null;
+    const [row] = await tx.update(schema.schedules).set(patch).where(where).returning();
+    await audit(tx, access, request, {
+      action: 'schedule.update',
+      targetType: 'schedule',
+      targetId: id,
+      metadata: {
+        scenarioId: row.scenarioId,
+        changed: changedFields(before, patch, ['updatedAt', 'nextRunAt']),
+        cronExpression: row.cronExpression,
+        enabled: row.enabled,
+      },
+    });
+    return row;
+  });
 
   if (!updated) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -90,10 +104,21 @@ export async function DELETE(
 
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  const deleted = await db
-    .delete(schema.schedules)
-    .where(and(eq(schema.schedules.id, id), eq(schema.schedules.workspaceId, access.workspace.id)))
-    .returning({ id: schema.schedules.id });
+  const deleted = await db.transaction(async (tx) => {
+    const rows = await tx
+      .delete(schema.schedules)
+      .where(and(eq(schema.schedules.id, id), eq(schema.schedules.workspaceId, access.workspace.id)))
+      .returning({ id: schema.schedules.id, scenarioId: schema.schedules.scenarioId });
+    if (rows[0]) {
+      await audit(tx, access, request, {
+        action: 'schedule.delete',
+        targetType: 'schedule',
+        targetId: id,
+        metadata: { scenarioId: rows[0].scenarioId },
+      });
+    }
+    return rows;
+  });
   if (deleted.length === 0) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   return NextResponse.json({ success: true });

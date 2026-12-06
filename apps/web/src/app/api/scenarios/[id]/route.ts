@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
-import { HttpUrlSchema, schema } from '@qualyx/core';
+import { HttpUrlSchema, changedFields, schema } from '@qualyx/core';
+import { audit } from '@/lib/audit';
 import { and, eq } from 'drizzle-orm';
 import { parse as parseYaml } from 'yaml';
 
@@ -144,11 +145,19 @@ export async function PATCH(
     updates.validationsJson = null;
   }
 
-  const [updated] = await db
-    .update(schema.scenarios)
-    .set(updates)
-    .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id)))
-    .returning();
+  const updated = await db.transaction(async (tx) => {
+    const where = and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id));
+    const [before] = await tx.select().from(schema.scenarios).where(where).for('update');
+    if (!before) return null;
+    const [row] = await tx.update(schema.scenarios).set(updates).where(where).returning();
+    await audit(tx, access, request, {
+      action: 'scenario.update',
+      targetType: 'scenario',
+      targetId: id,
+      metadata: { name: row.name, changed: changedFields(before, updates, ['updatedAt', 'updatedBy']) },
+    });
+    return row;
+  });
 
   if (!updated) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -168,10 +177,21 @@ export async function DELETE(
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  const deleted = await db
-    .delete(schema.scenarios)
-    .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id)))
-    .returning({ id: schema.scenarios.id });
+  const deleted = await db.transaction(async (tx) => {
+    const rows = await tx
+      .delete(schema.scenarios)
+      .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id)))
+      .returning({ id: schema.scenarios.id, name: schema.scenarios.name });
+    if (rows[0]) {
+      await audit(tx, access, request, {
+        action: 'scenario.delete',
+        targetType: 'scenario',
+        targetId: id,
+        metadata: { name: rows[0].name },
+      });
+    }
+    return rows;
+  });
   if (deleted.length === 0) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   return NextResponse.json({ success: true });

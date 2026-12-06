@@ -3,7 +3,8 @@ import { and, eq, sql } from 'drizzle-orm';
 import { isWorkspaceRole, schema, type WorkspaceRole } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { isPlainObject, isValidUuid, parseJsonBody } from '@/lib/http';
-import { requireWorkspace } from '@/lib/workspace';
+import { requireWorkspace, type WorkspaceAccess } from '@/lib/workspace';
+import { audit } from '@/lib/audit';
 
 class LastAdmin extends Error {}
 class NotMember extends Error {}
@@ -12,7 +13,8 @@ class NotMember extends Error {}
  * Change or remove a membership, refusing to leave the workspace without an admin. The workspace row
  * is locked so two admins demoting each other at the same time cannot both succeed.
  */
-async function changeMember(workspaceId: string, userId: string, role: WorkspaceRole | null) {
+async function changeMember(access: WorkspaceAccess, request: Request, userId: string, role: WorkspaceRole | null) {
+  const workspaceId = access.workspace.id;
   return db.transaction(async (tx) => {
     await tx.select({ id: schema.workspaces.id }).from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId)).for('update');
     const where = and(eq(schema.workspaceMembers.workspaceId, workspaceId), eq(schema.workspaceMembers.userId, userId));
@@ -27,6 +29,12 @@ async function changeMember(workspaceId: string, userId: string, role: Workspace
     }
     if (role) await tx.update(schema.workspaceMembers).set({ role }).where(where);
     else await tx.delete(schema.workspaceMembers).where(where);
+    await audit(tx, access, request, {
+      action: role ? 'member.role_change' : 'member.remove',
+      targetType: 'user',
+      targetId: userId,
+      metadata: role ? { from: member.role, to: role } : { role: member.role },
+    });
   });
 }
 
@@ -55,7 +63,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ us
   if (!isWorkspaceRole(role)) {
     return NextResponse.json({ error: 'role must be admin, editor, runner or viewer' }, { status: 400 });
   }
-  return respond(changeMember(gate.access.workspace.id, userId, role), { userId, role });
+  return respond(changeMember(gate.access, request, userId, role), { userId, role });
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ userId: string }> }) {
@@ -63,5 +71,5 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ u
   if (!gate.ok) return gate.response;
   const { userId } = await params;
   if (!isValidUuid(userId)) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
-  return respond(changeMember(gate.access.workspace.id, userId, null), { success: true });
+  return respond(changeMember(gate.access, request, userId, null), { success: true });
 }

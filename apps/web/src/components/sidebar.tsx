@@ -12,6 +12,7 @@ const nav = [
   { name: 'Integrations', href: '/integrations', icon: '⚡' },
   { name: 'Monitoring', href: '/monitoring', icon: '◈' },
   { name: 'Workspace', href: '/workspace', icon: '◎' },
+  { name: 'Audit log', href: '/audit', icon: '☰', adminOnly: true },
 ];
 
 interface WorkspaceOption {
@@ -74,7 +75,7 @@ export function Sidebar({ current, workspaces }: { current: WorkspaceOption; wor
       </div>
 
       <nav className="flex-1 space-y-1 px-2 py-4">
-        {nav.map((item) => {
+        {nav.filter((item) => !item.adminOnly || current.role === 'admin').map((item) => {
           const active = pathname === item.href ||
             (item.href !== '/' && pathname.startsWith(item.href));
           return (

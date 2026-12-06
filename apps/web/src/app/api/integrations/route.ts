@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireWorkspace } from '@/lib/workspace';
 import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
+import { audit } from '@/lib/audit';
 import {
   schema,
   encryptSecret,
@@ -82,7 +83,8 @@ export async function POST(request: Request) {
   );
   const configPreview = buildIntegrationPreview(parsed.data.type, normalizedConfig);
 
-  const [created] = await db
+  const created = await db.transaction(async (tx) => {
+    const [row] = await tx
     .insert(schema.integrations)
     .values({
       id: newId,
@@ -97,6 +99,14 @@ export async function POST(request: Request) {
       createdBy: access.userId ?? null,
     })
     .returning();
+    await audit(tx, access, request, {
+      action: 'integration.create',
+      targetType: 'integration',
+      targetId: row.id,
+      metadata: { name: row.name, type: row.type, isDefault: row.isDefault, enabled: row.enabled },
+    });
+    return row;
+  });
 
   return NextResponse.json(serializeIntegration(created), { status: 201 });
 }
