@@ -42,6 +42,15 @@ function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
+/**
+ * The workspace header, if sent. A header that is present but empty (say, an unset CI variable) must not
+ * fall back to the cookie or the default workspace: it becomes a value no workspace matches.
+ */
+function explicitWorkspace(request: Request): string | null {
+  if (!request.headers.has(WORKSPACE_HEADER)) return null;
+  return request.headers.get(WORKSPACE_HEADER)?.trim() || ' ';
+}
+
 function matches(ws: { id: string; slug: string }, requested: string) {
   return ws.id === requested || ws.slug === requested.toLowerCase();
 }
@@ -126,7 +135,7 @@ export async function requireWorkspaceOf(
   const missing: AccessResult = { ok: false, response: NextResponse.json({ error: notFound }, { status: 404 }) };
   const workspaceId = await findWorkspaceId();
   if (!workspaceId) return missing;
-  const fromHeader = request.headers.get(WORKSPACE_HEADER)?.trim() || null;
+  const fromHeader = explicitWorkspace(request);
   const access = await resolveWorkspaceAccess(identity, workspaceId);
   if (!access || access.workspace.id !== workspaceId) return missing;
   if (fromHeader && !matches(access.workspace, fromHeader)) return missing;
@@ -144,7 +153,7 @@ export async function requireWorkspace(request: Request, permission: WorkspacePe
     return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
 
-  const fromHeader = request.headers.get(WORKSPACE_HEADER)?.trim() || null;
+  const fromHeader = explicitWorkspace(request);
   const access = await resolveWorkspaceAccess(identity, fromHeader ?? readCookie(request, WORKSPACE_COOKIE));
   if (!access) {
     return {

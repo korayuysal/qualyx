@@ -26,6 +26,7 @@ const qaRuns = await import('@/app/api/v1/qa/runs/route');
 const qaRun = await import('@/app/api/v1/qa/runs/[id]/route');
 const screenshot = await import('@/app/api/v1/qa/runs/[id]/screenshots/[file]/route');
 const flows = await import('@/app/api/v1/qa/flows/route');
+const compile = await import('@/app/api/v1/qa/flows/compile/route');
 const mcp = await import('@/app/api/v1/mcp/route');
 const invites = await import('@/app/api/workspaces/invites/route');
 
@@ -162,6 +163,21 @@ describe('workspace isolation', () => {
     expect(scheduleRes.error?.message).toBe('Scenario not found');
     const sendRes = await (await callMcp('qualyx.send_run_report', { run_id: mine.run, integration_id: theirs.integration })).json();
     expect(sendRes.error?.message).toBe('Run or integration not found');
+  });
+
+  it("suggests only this workspace's channels when compiling a brief", async () => {
+    await state.db.update(schema.integrations).set({ isDefault: true });
+    const res = await compile.POST(request('/x', { body: { brief: 'Check login at https://a.example and post to the webhook' } }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).matchedChannelIds).toEqual([mine.integration]);
+  });
+
+  it('cleans up deleted channels only in its own workspace', async () => {
+    // A stale reference from before channel ids were checked: deleting a channel elsewhere must not touch it.
+    await state.db.update(schema.scenarios).set({ notificationChannelIds: [mine.integration] }).where(eq(schema.scenarios.id, theirs.scenario));
+    await integration.DELETE(request('/x', { method: 'DELETE' }), params({ id: mine.integration }));
+    const [sc] = await state.db.select().from(schema.scenarios).where(eq(schema.scenarios.id, theirs.scenario));
+    expect(sc.notificationChannelIds).toEqual([mine.integration]);
   });
 
   it('creates rows in the current workspace', async () => {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { ROLE_DESCRIPTIONS, WORKSPACE_ROLES, roleAllows, schema } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { requirePageWorkspace } from '@/lib/workspace';
@@ -32,7 +32,7 @@ export default async function WorkspacePage() {
           expiresAt: schema.inviteCodes.expiresAt,
         })
         .from(schema.inviteCodes)
-        .where(and(eq(schema.inviteCodes.workspaceId, ws), isNull(schema.inviteCodes.usedBy)))
+        .where(and(eq(schema.inviteCodes.workspaceId, ws), isNull(schema.inviteCodes.usedBy), or(isNull(schema.inviteCodes.expiresAt), gt(schema.inviteCodes.expiresAt, new Date()))))
         .orderBy(desc(schema.inviteCodes.createdAt))
     : [];
 

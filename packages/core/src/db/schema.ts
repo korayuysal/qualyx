@@ -49,7 +49,9 @@ export const workspaces = pgTable('workspaces', {
   slug: text('slug').notNull().unique(),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [
+  check('workspaces_slug_format', sql`${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+]);
 
 export const workspaceMembers = pgTable('workspace_members', {
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
@@ -59,6 +61,7 @@ export const workspaceMembers = pgTable('workspace_members', {
 }, (table) => [
   primaryKey({ columns: [table.workspaceId, table.userId] }),
   index('idx_workspace_members_user_id').on(table.userId),
+  check('workspace_members_role_check', sql`${table.role} IN ('admin', 'editor', 'runner', 'viewer')`),
 ]);
 
 export const inviteCodes = pgTable('invite_codes', {
@@ -71,7 +74,9 @@ export const inviteCodes = pgTable('invite_codes', {
   usedAt: timestamp('used_at', { withTimezone: true }),
   expiresAt: timestamp('expires_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [
+  check('invite_codes_role_check', sql`${table.role} IN ('admin', 'editor', 'runner', 'viewer')`),
+]);
 
 // ============================================================
 // Scenarios

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { isWorkspaceRole, schema } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
       createdAt: schema.inviteCodes.createdAt,
     })
     .from(schema.inviteCodes)
-    .where(and(eq(schema.inviteCodes.workspaceId, gate.access.workspace.id), isNull(schema.inviteCodes.usedBy)))
+    .where(and(eq(schema.inviteCodes.workspaceId, gate.access.workspace.id), isNull(schema.inviteCodes.usedBy), or(isNull(schema.inviteCodes.expiresAt), gt(schema.inviteCodes.expiresAt, new Date()))))
     .orderBy(desc(schema.inviteCodes.createdAt));
   return NextResponse.json(invites);
 }

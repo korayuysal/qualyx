@@ -78,6 +78,8 @@ describe('choosing the workspace', () => {
     // An explicit header never falls back to another workspace.
     expect((await scenarioNames({ 'x-qualyx-workspace': other.slug })).status).toBe(404);
     expect((await scenarioNames({ 'x-qualyx-workspace': other.id })).status).toBe(404);
+    // Sent but empty (an unset CI variable) is not the same as not sent.
+    expect((await scenarioNames({ 'x-qualyx-workspace': '  ' })).status).toBe(404);
   });
 
   it('lets the API key pick any workspace with the header', async () => {
@@ -262,6 +264,10 @@ describe('invites', () => {
 
     expect((await invite.DELETE(request('/x', { method: 'DELETE' }), params({ id: theirs.id }))).status).toBe(404);
     expect((await invite.DELETE(request('/x', { method: 'DELETE' }), params({ id: mine.id }))).status).toBe(200);
+    expect(await (await invites.GET(request('/x'))).json()).toEqual([]);
+
+    const expired = await createInvite('viewer');
+    await state.db.update(schema.inviteCodes).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.inviteCodes.id, expired.id));
     expect(await (await invites.GET(request('/x'))).json()).toEqual([]);
   });
 

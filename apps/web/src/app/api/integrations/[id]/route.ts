@@ -147,10 +147,10 @@ export async function DELETE(
     if (deleted.length === 0) return false;
     // Clean up any dangling references in scenario/schedule channel arrays
     await tx.execute(
-      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE notification_channel_ids ? ${id}`,
+      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
     );
     await tx.execute(
-      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE notification_channel_ids ? ${id}`,
+      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
     );
     return true;
   });
