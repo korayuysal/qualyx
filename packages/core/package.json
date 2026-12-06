@@ -20,7 +20,7 @@
     "better-sqlite3": "^13.2.0",
     "chalk": "^5.4.1",
     "drizzle-orm": "^0.45.2",
-    "handlebars": "^4.7.8",
+    "handlebars": "^4.7.10",
     "mailosaur": "^11.1.0",
     "nodemailer": "^6.9.16",
     "pg": "^8.20.0",
