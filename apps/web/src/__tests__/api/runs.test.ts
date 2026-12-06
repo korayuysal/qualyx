@@ -56,18 +56,23 @@ describe('POST /api/runs', () => {
     const scenario = await addScenario();
     boss.failSend = true;
 
-    await expect(runs.POST(request('/api/runs', { body: { scenarioId: scenario.id } }))).rejects.toThrow(/was not queued/);
+    const res = await runs.POST(request('/api/runs', { body: { scenarioId: scenario.id } }));
 
+    expect(res.status).toBe(503);
     const [row] = await state.db.select().from(schema.runs);
     expect(row.status).toBe('failed');
     expect((row.resultJson as { error: string }).error).toMatch(/was not queued/);
   });
 
-  it('returns 404 for an unknown scenario and 400 without one', async () => {
+  it('returns 404 for an unknown scenario and 400 for a missing or malformed one', async () => {
     await signInAs();
     expect((await runs.POST(request('/api/runs', { body: { scenarioId: crypto.randomUUID() } }))).status).toBe(404);
     expect((await runs.POST(request('/api/runs', { body: {} }))).status).toBe(400);
+    expect((await runs.POST(request('/api/runs', { body: { scenarioId: 'nope' } }))).status).toBe(400);
+    expect((await runs.POST(request('/api/runs', { body: '{oops' }))).status).toBe(400);
+    expect((await runs.POST(request('/api/runs', { body: '[1]' }))).status).toBe(400);
     expect(boss.sent).toEqual([]);
+    expect(await state.db.select().from(schema.runs)).toEqual([]);
   });
 });
 

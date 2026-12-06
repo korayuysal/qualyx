@@ -50,11 +50,6 @@ function startWorker(): Promise<ChildProcess> {
 }
 
 export default async function globalSetup() {
-  // The human-owned guard: refuse anything but a local *_test database.
-  const guard = (await import(path.join(ROOT, 'test-guard.mjs'))) as { default: () => void };
-  process.env.DATABASE_URL = appEnv.DATABASE_URL;
-  guard.default();
-
   fs.mkdirSync(path.join(ROOT, 'test-results'), { recursive: true });
   fs.mkdirSync(appEnv.QUALYX_SCREENSHOTS_DIR, { recursive: true });
   await resetDatabase();

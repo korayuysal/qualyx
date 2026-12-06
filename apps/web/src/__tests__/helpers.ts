@@ -20,13 +20,26 @@ export const state: {
 
 const MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../packages/core/drizzle');
 
-export async function freshDatabase(): Promise<typeof AppDb> {
+// Migrations run once per test file; every test then starts from a copy of that database.
+let migrated: Promise<File | Blob> | undefined;
+let current: PGlite | undefined;
+
+async function migratedSnapshot(): Promise<File | Blob> {
   const client = new PGlite();
   for (const file of fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()) {
     await client.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'));
   }
+  const snapshot = await client.dumpDataDir('none');
+  await client.close();
+  return snapshot;
+}
+
+export async function freshDatabase(): Promise<typeof AppDb> {
+  migrated ??= migratedSnapshot();
+  await current?.close();
+  current = new PGlite({ loadDataDir: await migrated });
   // Same query builder API as the app's node-postgres client.
-  state.db = drizzle(client, { schema }) as unknown as typeof AppDb;
+  state.db = drizzle(current, { schema }) as unknown as typeof AppDb;
   state.session = null;
   boss.reset();
   return state.db;

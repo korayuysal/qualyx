@@ -1,5 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
 import { BASE_URL, WEB_PORT, appEnv } from './e2e/env';
+import { problems } from './test-guard.mjs';
+
+// The human-owned test guard, before anything starts: the web server is launched ahead of globalSetup.
+const unsafe: string[] = problems(appEnv);
+if (unsafe.length > 0) {
+  throw new Error(`Refusing to run E2E tests: they may only use throwaway local services.\n- ${unsafe.join('\n- ')}`);
+}
 
 // Browser E2E tests: the built web app and the real worker on the compose.e2e.yml database, with a stand-in
 // `claude` CLI (e2e/bin/claude), so runs go through the whole queue without AI. Run with `npm run test:e2e`.
@@ -24,7 +31,7 @@ export default defineConfig({
     url: `${BASE_URL}/api/health`,
     env: appEnv,
     timeout: 300_000,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false, // a server started elsewhere would run with its own, unchecked environment
     stdout: 'ignore',
     stderr: 'pipe',
   },

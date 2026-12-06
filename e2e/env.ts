@@ -9,9 +9,16 @@ export const BASE_URL = `http://localhost:${WEB_PORT}`;
 export const ADMIN = { email: 'admin@e2e.test', password: 'e2e-admin-password', name: 'E2E Admin' };
 export const MEMBER = { email: 'member@e2e.test', password: 'e2e-member-password', name: 'E2E Member' };
 
-/** Environment for the web app and the worker: the throwaway compose.e2e.yml database, local URLs only. */
+const DATABASE_URL = process.env.E2E_DATABASE_URL ?? 'postgres://qualyx:qualyx@127.0.0.1:55432/qualyx_e2e_test';
+
+/**
+ * Environment for the web app and the worker: the throwaway compose.e2e.yml database, local URLs only. Every
+ * database variable is set, because process env wins over any apps/web/.env file pointing somewhere real.
+ */
 export const appEnv: Record<string, string> = {
-  DATABASE_URL: process.env.E2E_DATABASE_URL ?? 'postgres://qualyx:qualyx@127.0.0.1:55432/qualyx_e2e_test',
+  DATABASE_URL,
+  DATABASE_URL_DIRECT: DATABASE_URL,
+  DATABASE_SSL: 'false',
   AUTH_SECRET: 'e2e-auth-secret-not-for-production-0123456789',
   AUTH_URL: BASE_URL,
   AUTH_TRUST_HOST: 'true',

@@ -4,6 +4,7 @@ import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
 import { eq } from 'drizzle-orm';
 import { validateCron, computeNextRunAt } from '@/lib/cron';
+import { isPlainObject, isValidUuid, parseJsonBody } from '@/lib/http';
 
 export async function GET(
   _request: Request,
@@ -13,6 +14,7 @@ export async function GET(
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id } = await params;
+  if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const [schedule] = await db
     .select()
     .from(schema.schedules)
@@ -34,8 +36,11 @@ export async function PATCH(
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id } = await params;
-  const body = await request.json();
-  const { cronExpression, enabled } = body as {
+  if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  const bodyRes = await parseJsonBody(request);
+  if (!bodyRes.ok) return bodyRes.response;
+  if (!isPlainObject(bodyRes.data)) return NextResponse.json({ error: 'Expected a JSON object' }, { status: 400 });
+  const { cronExpression, enabled } = bodyRes.data as {
     cronExpression?: string;
     enabled?: boolean;
   };
@@ -81,6 +86,7 @@ export async function DELETE(
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id } = await params;
+  if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   await db.delete(schema.schedules).where(eq(schema.schedules.id, id));
 
   return NextResponse.json({ success: true });

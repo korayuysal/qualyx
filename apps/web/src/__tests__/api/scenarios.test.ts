@@ -36,7 +36,8 @@ describe('/api/scenarios', () => {
 
   it('rejects a wrong API key', async () => {
     process.env.QUALYX_API_KEY = 'test-api-key-123';
-    const res = await scenarios.GET(request('/api/scenarios', { headers: { authorization: 'Bearer wrong-key-1234567' } }));
+    // Same length as the real key, so the constant-time comparison itself is what refuses it.
+    const res = await scenarios.GET(request('/api/scenarios', { headers: { authorization: 'Bearer test-api-key-124' } }));
     expect(res.status).toBe(401);
   });
 

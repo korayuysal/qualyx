@@ -53,7 +53,7 @@ describe('/api/integrations', () => {
     }
   });
 
-  it('refuses Slack webhooks outside hooks.slack.com and webhooks that are not https', async () => {
+  it('refuses Slack webhooks outside hooks.slack.com and webhook URLs that do not parse', async () => {
     await signInAs('admin');
     const slack = await integrations.POST(
       request('/api/integrations', { body: { type: 'slack', name: 'S', config: { webhook_url: 'https://evil.example.com/hook' } } }),

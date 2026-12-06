@@ -21,7 +21,7 @@
     "dev:web": "npm run dev -w web",
     "dev:worker": "tsx packages/worker/src/index.ts",
     "start:worker": "node packages/worker/dist/index.js",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p e2e/tsconfig.json",
     "lint": "eslint packages/*/src/ apps/*/src/"
   },
   "devDependencies": {
