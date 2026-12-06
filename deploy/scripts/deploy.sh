@@ -25,6 +25,16 @@ for f in packages/core/drizzle/*.sql; do
     | $C exec -T db psql -U qualyx -d qualyx -v ON_ERROR_STOP=1 -q -1
 done
 
+# The app's own login, which owns no tables (app-role.sql). Its password is made once and kept in deploy/.env.
+if ! grep -q '^QUALYX_APP_DB_PASSWORD=.' deploy/.env; then
+  printf "\nQUALYX_APP_DB_PASSWORD=%s\n" "$(openssl rand -hex 24)" >> deploy/.env
+  echo "added QUALYX_APP_DB_PASSWORD to deploy/.env: copy it to 1Password (qualyx-prod-env)"
+fi
+APP_DB_PASSWORD=$(grep '^QUALYX_APP_DB_PASSWORD=' deploy/.env | tail -1 | cut -d= -f2-)
+{ echo "set qualyx.app_password = '${APP_DB_PASSWORD//\'/\'\'}';"; cat deploy/scripts/app-role.sql; } \
+  | $C exec -T db psql -U qualyx -d qualyx -v ON_ERROR_STOP=1 -q -1
+echo "app role ok"
+
 $C up -d --build --wait --remove-orphans
 docker image prune -f >/dev/null
 $C ps
