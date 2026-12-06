@@ -16,6 +16,8 @@
     "start": "node packages/cli/dist/index.js",
     "test": "vitest",
     "test:web": "npm test -w web",
+    "test:e2e": "docker compose -f compose.e2e.yml up -d --wait && playwright test",
+    "test:e2e:down": "docker compose -f compose.e2e.yml down",
     "dev:web": "npm run dev -w web",
     "dev:worker": "tsx packages/worker/src/index.ts",
     "start:worker": "node packages/worker/dist/index.js",
@@ -23,6 +25,7 @@
     "lint": "eslint packages/*/src/ apps/*/src/"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "tsx": "^4.23.15",
     "typescript": "^5.7.3",
     "vitest": "^2.1.8"

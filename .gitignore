@@ -56,3 +56,7 @@ examples/blue-style/
 /deploy/claude-home/
 /deploy/caddy_data/
 /deploy/caddy_config/
+
+# Playwright E2E output
+test-results/
+playwright-report/

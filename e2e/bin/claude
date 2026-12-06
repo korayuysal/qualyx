@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// Stand-in for the Claude CLI in E2E runs: the worker spawns it like the real one, so runs finish without AI
+// or a browser session. Markers in the scenario text pick the outcome: E2E_FAIL fails, E2E_SLOW hangs for a minute.
+if (process.argv.includes('--version')) {
+  console.log('0.0.0 (qualyx e2e stand-in)');
+  process.exit(0);
+}
+
+let prompt = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => (prompt += chunk));
+process.stdin.on('end', async () => {
+  if (prompt.includes('E2E_SLOW')) await new Promise((resolve) => setTimeout(resolve, 60_000));
+
+  const now = new Date().toISOString();
+  const email = /- Email: (\S+)/.exec(prompt)?.[1];
+  const steps = [
+    { step: 'Open the start page', status: 'passed', timestamp: now, duration: 120 },
+    ...(email ? [{ step: `Fill the customer form as ${email}`, status: 'passed', timestamp: now, duration: 80 }] : []),
+  ];
+
+  if (prompt.includes('E2E_FAIL')) {
+    console.log(
+      JSON.stringify({
+        status: 'failed',
+        steps: [...steps, { step: 'Click Buy', status: 'failed', timestamp: now, duration: 50, error: 'Buy button not found' }],
+        validations: [{ validation: 'Order confirmed', passed: false, details: 'Never reached the confirmation page' }],
+        error: 'Buy button not found',
+      }),
+    );
+    return;
+  }
+
+  const stoppedBeforePayment = prompt.includes('is **not** marked as being in payment test mode');
+  console.log(
+    JSON.stringify({
+      status: 'passed',
+      steps,
+      validations: [
+        { validation: 'Page loads', passed: true },
+        ...(stoppedBeforePayment
+          ? [{ validation: 'Payment accepted', passed: false, skipped: true, details: 'Not checked: stopped before payment' }]
+          : []),
+      ],
+    }),
+  );
+});
