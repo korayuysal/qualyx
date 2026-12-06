@@ -160,19 +160,24 @@ export async function DELETE(
       .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
       .returning({ id: schema.integrations.id, name: schema.integrations.name, type: schema.integrations.type });
     if (deleted.length === 0) return false;
+    // Clean up any dangling references in scenario/schedule channel arrays
+    const scenarios = await tx.execute<{ id: string }>(
+      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id} RETURNING id`,
+    );
+    const schedules = await tx.execute<{ id: string }>(
+      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id} RETURNING id`,
+    );
     await audit(tx, access, request, {
       action: 'integration.delete',
       targetType: 'integration',
       targetId: id,
-      metadata: { name: deleted[0].name, type: deleted[0].type },
+      metadata: {
+        name: deleted[0].name,
+        type: deleted[0].type,
+        removedFromScenarioIds: scenarios.rows.map((r) => r.id),
+        removedFromScheduleIds: schedules.rows.map((r) => r.id),
+      },
     });
-    // Clean up any dangling references in scenario/schedule channel arrays
-    await tx.execute(
-      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
-    );
-    await tx.execute(
-      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
-    );
     return true;
   });
   if (!found) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });

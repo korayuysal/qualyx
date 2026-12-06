@@ -10,7 +10,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Expected a JSON object' }, { status: 400 });
   }
 
-  const result = await resetPassword(body.data.token, body.data.password, passwordResetDeps());
+  const result = await resetPassword(body.data.token, body.data.password, passwordResetDeps(request));
   if (!result.ok) {
     return NextResponse.json({ error: result.message }, { status: 400 });
   }

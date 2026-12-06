@@ -76,8 +76,9 @@ CREATE TRIGGER "runs_audit" AFTER INSERT OR UPDATE OF "status" ON "runs"
 CREATE OR REPLACE FUNCTION "audit_password_change"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW."password_hash" IS DISTINCT FROM OLD."password_hash" THEN
-    INSERT INTO "audit_events" ("actor_type", "actor_user_id", "action", "target_type", "target_id")
-    VALUES ('user', NEW."id", 'user.password_changed', 'user', NEW."id"::text);
+    INSERT INTO "audit_events" ("actor_type", "actor_user_id", "action", "target_type", "target_id", "ip")
+    VALUES ('user', NEW."id", 'user.password_changed', 'user', NEW."id"::text,
+      nullif(current_setting('qualyx.actor_ip', true), ''));
   END IF;
   RETURN NULL;
 END;

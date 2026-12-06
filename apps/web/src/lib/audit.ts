@@ -4,10 +4,13 @@ import type { db as appDb } from '@/lib/db';
 
 type Executor = Pick<typeof appDb, 'insert' | 'execute'>;
 
-/** The client address as the proxy in front of the app reports it. */
+/**
+ * The client address as the proxy in front of the app (Caddy) saw it: the right-most X-Forwarded-For entry, which
+ * that proxy appended. Entries left of it come from the client and can be forged.
+ */
 export function clientIp(request: Request): string | null {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  return forwarded || request.headers.get('x-real-ip')?.trim() || null;
+  const hops = request.headers.get('x-forwarded-for')?.split(',').map((h) => h.trim()).filter(Boolean) ?? [];
+  return hops.at(-1) ?? null;
 }
 
 /** Works for a workspace access or a bare identity (routes outside a workspace). */

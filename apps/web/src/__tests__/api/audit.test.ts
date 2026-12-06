@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import bcryptjs from 'bcryptjs';
 import { and, asc, eq } from 'drizzle-orm';
-import { encryptSecret, schema } from '@qualyx/core';
+import { encryptSecret, hashResetToken, schema } from '@qualyx/core';
 import { WS, addWorkspace, freshDatabase, params, request, signInAs, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
@@ -34,9 +34,11 @@ const invites = await import('@/app/api/workspaces/invites/route');
 const invite = await import('@/app/api/workspaces/invites/[id]/route');
 const register = await import('@/app/api/auth/register/route');
 const auditApi = await import('@/app/api/audit/route');
+const resetRoute = await import('@/app/api/auth/reset-password/route');
 const { authorizeCredentials } = await import('@/lib/credentials');
 
-const IP = { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' };
+// The right-most entry is the one Caddy added; the ones before it come from the client.
+const IP = { 'x-forwarded-for': '198.51.100.66, 203.0.113.9' };
 
 async function events(where = {} as { action?: string }) {
   const rows = await state.db.select().from(schema.auditEvents).orderBy(asc(schema.auditEvents.createdAt));
@@ -153,6 +155,46 @@ describe('changes are logged with who, what and where', () => {
     expect(await only('run.notify')).toMatchObject({ targetId: runId, metadata: { integrationId: channel.id, status: 'sent' } });
   });
 
+  it('a scenario delete names the schedules it took along; a channel delete names where it was removed', async () => {
+    await signInAs('admin');
+    const sc = await addScenario();
+    const channel = await addChannel();
+    await state.db.update(schema.scenarios).set({ notificationChannelIds: [channel.id] }).where(eq(schema.scenarios.id, sc.id));
+    const [sched] = await state.db
+      .insert(schema.schedules)
+      .values({ workspaceId: WS, scenarioId: sc.id, cronExpression: '0 9 * * *', humanSchedule: 'daily', notificationChannelIds: [channel.id] })
+      .returning();
+
+    await integration.DELETE(request('/x', { method: 'DELETE' }), params({ id: channel.id }));
+    expect((await only('integration.delete')).metadata).toEqual({
+      name: 'Hook', type: 'webhook', removedFromScenarioIds: [sc.id], removedFromScheduleIds: [sched.id],
+    });
+
+    await scenario.DELETE(request('/x', { method: 'DELETE' }), params({ id: sc.id }));
+    expect((await only('scenario.delete')).metadata).toEqual({ name: 'Checkout', deletedScheduleIds: [sched.id] });
+  });
+
+  it('MCP flows and re-sent reports are logged', async () => {
+    const user = await signInAs();
+    const channel = await addChannel();
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const res = await mcp.POST(request('/x', { body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } }));
+      const body = await res.json();
+      expect(body.error).toBeUndefined();
+      return JSON.parse(body.result.content[0].text);
+    };
+    const flow = await call('qualyx.create_qa_flow', { brief: 'Check https://shop.example.com checkout every day at 9am', run_now: true });
+    await call('qualyx.send_run_report', { run_id: flow.run_id, integration_id: channel.id });
+
+    expect((await events()).map((e) => [e.action, e.actorUserId]).sort()).toEqual([
+      ['run.notify', user.id],
+      ['run.started', user.id],
+      ['scenario.create', user.id],
+      ['schedule.create', user.id],
+    ]);
+    expect(await only('run.notify')).toMatchObject({ targetId: flow.run_id, metadata: { via: 'mcp', integrationId: channel.id } });
+  });
+
   it('API key requests are logged as the API key, through the v1 API and MCP too', async () => {
     process.env.QUALYX_API_KEY = 'audit-key';
     try {
@@ -245,6 +287,20 @@ describe('changes are logged with who, what and where', () => {
   });
 });
 
+describe('password reset', () => {
+  beforeEach(async () => {
+    await freshDatabase();
+  });
+
+  it('logs the new password with the address it came from', async () => {
+    const [user] = await state.db.insert(schema.users).values({ email: 'r@example.com', name: 'R', passwordHash: 'x' }).returning();
+    await state.db.insert(schema.passwordResetTokens).values({ userId: user.id, tokenHash: hashResetToken('tok'), expiresAt: new Date(Date.now() + 60_000) });
+    const res = await resetRoute.POST(request('/x', json({ token: 'tok', password: 'a long new password' })));
+    expect(res.status).toBe(200);
+    expect(await only('user.password_changed')).toMatchObject({ actorUserId: user.id, ip: '203.0.113.9' });
+  });
+});
+
 describe('sign-ins', () => {
   beforeEach(async () => {
     await freshDatabase();
@@ -261,15 +317,15 @@ describe('sign-ins', () => {
     expect(await authorizeCredentials({ email: 'ana@example.com', password: 'right password' }, req)).toMatchObject({ id: user.id });
     expect(await authorizeCredentials({ email: 'ana@example.com', password: 'wrong password' }, req)).toBeNull();
     expect(await authorizeCredentials({ email: 'nobody@example.com', password: 'x' }, req)).toBeNull();
+    // A password typed into the email field is not kept.
+    expect(await authorizeCredentials({ email: 'hunter2-secret', password: 'x' }, req)).toBeNull();
 
     const rows = await events();
-    expect(rows.map((r) => [r.action, r.actorUserId, r.targetId, r.workspaceId, r.ip])).toEqual([
-      ['user.login', user.id, user.id, null, '203.0.113.9'],
-      ['user.login_failed', null, user.id, null, '203.0.113.9'],
-      ['user.login_failed', null, null, null, '203.0.113.9'],
+    expect(rows.map((r) => [r.action, r.actorUserId, r.targetId, r.workspaceId, r.ip, r.metadata])).toEqual([
+      ['user.login', user.id, user.id, null, '203.0.113.9', { method: 'password' }],
+      ['user.login_failed', null, user.id, null, '203.0.113.9', { method: 'password' }],
     ]);
-    expect(rows[2].metadata).toEqual({ email: 'nobody@example.com' });
-    expect(JSON.stringify(rows)).not.toContain('password');
+    expect(JSON.stringify(rows)).not.toMatch(/right password|wrong password|nobody|hunter2/);
   });
 
   it('still signs in when the audit log cannot be written', async () => {
@@ -348,15 +404,17 @@ describe('GET /api/audit', () => {
 
   it('exports CSV that spreadsheets will not run as formulas', async () => {
     await signInAs('member', { [WS]: 'admin' });
-    await seed(WS, 'scenario.create', '2026-11-01T10:00:00Z', { name: '=HYPERLINK("http://evil")' });
+    await state.db.insert(schema.auditEvents).values({
+      workspaceId: WS, actorType: 'system', action: 'scenario.create', targetId: '=HYPERLINK("http://evil")', ip: '+1-2', createdAt: new Date('2026-11-01T10:00:00Z'),
+    });
     const res = await get('?format=csv');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/csv');
     expect(res.headers.get('content-disposition')).toContain('qualyx-audit-default.csv');
+    expect(res.headers.get('x-qualyx-truncated')).toBe('false');
     const [header, line] = (await res.text()).trim().split('\r\n');
     expect(header).toBe('time,action,actor_type,actor_user_id,actor_email,target_type,target_id,ip,details');
-    expect(line).toContain('2026-11-01T10:00:00.000Z,scenario.create,system');
-    expect(line).not.toMatch(/,=/);
+    expect(line).toBe(`2026-11-01T10:00:00.000Z,scenario.create,system,,,,"'=HYPERLINK(""http://evil"")",'+1-2,{}`);
   });
 
   it('names the actor with their email', async () => {

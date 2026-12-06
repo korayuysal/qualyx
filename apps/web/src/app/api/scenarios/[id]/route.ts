@@ -178,6 +178,11 @@ export async function DELETE(
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   const deleted = await db.transaction(async (tx) => {
+    // Its schedules go with it (on delete cascade): name them in the event.
+    const schedules = await tx
+      .select({ id: schema.schedules.id })
+      .from(schema.schedules)
+      .where(and(eq(schema.schedules.scenarioId, id), eq(schema.schedules.workspaceId, access.workspace.id)));
     const rows = await tx
       .delete(schema.scenarios)
       .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id)))
@@ -187,7 +192,7 @@ export async function DELETE(
         action: 'scenario.delete',
         targetType: 'scenario',
         targetId: id,
-        metadata: { name: rows[0].name },
+        metadata: { name: rows[0].name, deletedScheduleIds: schedules.map((s) => s.id) },
       });
     }
     return rows;

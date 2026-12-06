@@ -4,7 +4,8 @@ import { AUDIT_EXPORT_MAX, auditCsv, auditPageSize, parseAuditParams, queryAudit
 
 /**
  * The audit log of the current workspace, newest first, for its admins. `?scope=platform` gives events outside any
- * workspace (sign-ins, password changes) to platform admins. `?format=csv` downloads every matching event.
+ * workspace (sign-ins, password changes) to platform admins. `?format=csv` downloads up to 50,000 matching events,
+ * newest first, and sets X-Qualyx-Truncated when there were more.
  */
 export async function GET(request: Request) {
   const gate = await requireWorkspace(request, 'manage');
@@ -25,6 +26,8 @@ export async function GET(request: Request) {
     const name = platform ? 'platform' : access.workspace.slug;
     return new NextResponse(auditCsv(rows), {
       headers: {
+        // At the cap the oldest matching events are missing: narrow the dates and export again.
+        'x-qualyx-truncated': rows.length >= AUDIT_EXPORT_MAX ? 'true' : 'false',
         'content-type': 'text/csv; charset=utf-8',
         'content-disposition': `attachment; filename="qualyx-audit-${name}.csv"`,
       },

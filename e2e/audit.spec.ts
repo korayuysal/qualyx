@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN } from './env';
+import { ADMIN, MEMBER } from './env';
 import { signIn } from './helpers';
 
 test('an admin sees who changed what, filters it and exports it', async ({ page }) => {
@@ -28,4 +28,14 @@ test('an admin sees who changed what, filters it and exports it', async ({ page 
 
   await page.goto('/audit?scope=platform');
   await expect(page.getByTestId('audit-table').locator('tr', { hasText: 'Signed in' }).first()).toContainText(ADMIN.email);
+});
+
+test('an editor gets neither the link nor the log', async ({ page }) => {
+  await signIn(page, MEMBER);
+  await expect(page.getByRole('link', { name: 'Workspace' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Audit log' })).toHaveCount(0);
+  await page.goto('/audit');
+  await expect(page.getByText('Only workspace admins can see the audit log.')).toBeVisible();
+  await expect(page.getByTestId('audit-table')).toHaveCount(0);
+  expect((await page.request.get('/api/audit')).status()).toBe(403);
 });
