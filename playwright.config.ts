@@ -27,7 +27,7 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: `npm run build -w web && npm run start -w web -- -p ${WEB_PORT}`,
+    command: `npx tsx e2e/reset-db.ts && npm run build -w web && npm run start -w web -- -p ${WEB_PORT}`,
     url: `${BASE_URL}/api/health`,
     env: appEnv,
     timeout: 300_000,

@@ -12,7 +12,15 @@ export const MEMBER = { email: 'member@e2e.test', password: 'e2e-member-password
 /** Created by migration 0005. */
 export const DEFAULT_WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
 
-const DATABASE_URL = process.env.E2E_DATABASE_URL ?? 'postgres://qualyx:qualyx@127.0.0.1:55432/qualyx_e2e_test';
+/** The owner: migrations and seeding. The app itself signs in as qualyx_app, like in production. */
+export const OWNER_DATABASE_URL = process.env.E2E_DATABASE_URL ?? 'postgres://qualyx:qualyx@127.0.0.1:55432/qualyx_e2e_test';
+export const APP_DB_PASSWORD = 'e2e-app-db-password-not-for-production';
+const DATABASE_URL = (() => {
+  const url = new URL(OWNER_DATABASE_URL);
+  url.username = 'qualyx_app';
+  url.password = APP_DB_PASSWORD;
+  return url.toString();
+})();
 
 /**
  * Environment for the web app and the worker: the throwaway compose.e2e.yml database, local URLs only. Every
