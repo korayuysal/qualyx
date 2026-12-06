@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
-import { schema, encryptSecret } from '@qualyx/core';
+import { schema, encryptSecret, DEFAULT_WORKSPACE_ID } from '@qualyx/core';
 
 let testDb: ReturnType<typeof drizzle<typeof schema>>;
 vi.mock('@qualyx/core', async (importOriginal) => ({
@@ -25,10 +25,15 @@ async function freshDatabase() {
   return drizzle(client, { schema });
 }
 
-async function addMailosaur(name: string, serverId: string, opts: { enabled?: boolean; isDefault?: boolean } = {}) {
+async function addMailosaur(
+  name: string,
+  serverId: string,
+  opts: { enabled?: boolean; isDefault?: boolean; workspaceId?: string } = {},
+) {
   const [row] = await testDb
     .insert(schema.integrations)
     .values({
+      workspaceId: opts.workspaceId ?? DEFAULT_WORKSPACE_ID,
       type: 'mailosaur',
       name,
       configEncrypted: 'pending',
@@ -55,12 +60,12 @@ describe('loadMailosaurIntegration against Postgres', () => {
   });
 
   it('returns nothing when no Mailosaur inbox is connected', async () => {
-    expect(await loadMailosaurIntegration()).toBeUndefined();
+    expect(await loadMailosaurIntegration(DEFAULT_WORKSPACE_ID)).toBeUndefined();
   });
 
   it('decrypts the connected inbox', async () => {
     await addMailosaur('Inbox', 'abcd1234');
-    expect(await loadMailosaurIntegration()).toEqual({ api_key: 'key-abcd1234', server_id: 'abcd1234' });
+    expect(await loadMailosaurIntegration(DEFAULT_WORKSPACE_ID)).toEqual({ api_key: 'key-abcd1234', server_id: 'abcd1234' });
   });
 
   it('prefers the default inbox and ignores disabled ones', async () => {
@@ -68,7 +73,15 @@ describe('loadMailosaurIntegration against Postgres', () => {
     await addMailosaur('Other', 'other001');
     await addMailosaur('Main', 'main0001', { isDefault: true });
 
-    expect((await loadMailosaurIntegration())?.server_id).toBe('main0001');
+    expect((await loadMailosaurIntegration(DEFAULT_WORKSPACE_ID))?.server_id).toBe('main0001');
+  });
+
+  it("never hands out another workspace's inbox", async () => {
+    const [other] = await testDb.insert(schema.workspaces).values({ name: 'Other', slug: 'other' }).returning();
+    await addMailosaur('Theirs', 'theirs01', { workspaceId: other.id, isDefault: true });
+
+    expect(await loadMailosaurIntegration(DEFAULT_WORKSPACE_ID)).toBeUndefined();
+    expect((await loadMailosaurIntegration(other.id))?.server_id).toBe('theirs01');
   });
 
   it('accepts the mailosaur type in the database', async () => {

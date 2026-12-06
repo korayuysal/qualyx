@@ -1,12 +1,15 @@
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, gte, sql } from 'drizzle-orm';
 import Link from 'next/link';
 import { LocalTime } from '@/components/local-time';
+import { requirePageWorkspace } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
 export default async function MonitoringPage() {
+  const access = await requirePageWorkspace();
+  const ws = access.workspace.id;
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
   // Full 7-day SQL aggregation (uncapped — accurate even with 15-minute high-frequency schedules)
@@ -17,7 +20,7 @@ export default async function MonitoringPage() {
       avgDurationMs: sql<number>`coalesce(avg(case when ${schema.runs.duration} > 0 then ${schema.runs.duration} else null end), 0)`,
     })
     .from(schema.runs)
-    .where(gte(schema.runs.startedAt, sevenDaysAgo));
+    .where(and(eq(schema.runs.workspaceId, ws), gte(schema.runs.startedAt, sevenDaysAgo)));
 
   const reliabilityRows = await db
     .select({
@@ -30,7 +33,7 @@ export default async function MonitoringPage() {
     })
     .from(schema.runs)
     .leftJoin(schema.scenarios, eq(schema.runs.scenarioId, schema.scenarios.id))
-    .where(gte(schema.runs.startedAt, sevenDaysAgo))
+    .where(and(eq(schema.runs.workspaceId, ws), gte(schema.runs.startedAt, sevenDaysAgo)))
     .groupBy(schema.runs.scenarioId, schema.scenarios.name)
     .orderBy(desc(sql`count(*)`))
     .limit(50);
@@ -38,12 +41,12 @@ export default async function MonitoringPage() {
   const [runningNow] = await db
     .select({ count: sql<number>`count(*)` })
     .from(schema.runs)
-    .where(eq(schema.runs.status, 'running'));
+    .where(and(eq(schema.runs.workspaceId, ws), eq(schema.runs.status, 'running')));
 
   const [enabledSchedules] = await db
     .select({ count: sql<number>`count(*)` })
     .from(schema.schedules)
-    .where(eq(schema.schedules.enabled, true));
+    .where(and(eq(schema.schedules.workspaceId, ws), eq(schema.schedules.enabled, true)));
 
   const [deliverySummary7d] = await db
     .select({
@@ -51,11 +54,14 @@ export default async function MonitoringPage() {
       attempted: sql<number>`coalesce(sum(case when ${schema.notificationDeliveries.status} != 'skipped' then 1 else 0 end), 0)`,
     })
     .from(schema.notificationDeliveries)
-    .where(gte(schema.notificationDeliveries.deliveredAt, sevenDaysAgo));
+    .innerJoin(schema.runs, eq(schema.notificationDeliveries.runId, schema.runs.id))
+    .where(and(eq(schema.runs.workspaceId, ws), gte(schema.notificationDeliveries.deliveredAt, sevenDaysAgo)));
 
   const recentDeliveries = await db
-    .select()
+    .select(getTableColumns(schema.notificationDeliveries))
     .from(schema.notificationDeliveries)
+    .innerJoin(schema.runs, eq(schema.notificationDeliveries.runId, schema.runs.id))
+    .where(eq(schema.runs.workspaceId, ws))
     .orderBy(desc(schema.notificationDeliveries.deliveredAt))
     .limit(20);
 

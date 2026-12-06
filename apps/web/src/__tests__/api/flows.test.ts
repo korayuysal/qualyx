@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { encryptSecret, schema, JOB_RUN_SCENARIO } from '@qualyx/core';
-import { boss, freshDatabase, request, signInAs, state } from '../helpers';
+import { WS, boss, freshDatabase, request, signInAs, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 vi.mock('@/lib/auth', async () => (await import('../helpers')).authModule);
@@ -18,7 +18,7 @@ async function scenario(id: string) {
 async function addIntegration(type: 'mailosaur' | 'webhook', isDefault: boolean) {
   const [row] = await state.db
     .insert(schema.integrations)
-    .values({ type, name: type, isDefault, configEncrypted: encryptSecret('{}', undefined, `x:${type}`) })
+    .values({ workspaceId: WS, type, name: type, isDefault, configEncrypted: encryptSecret('{}', undefined, `x:${type}`) })
     .returning();
   return row;
 }

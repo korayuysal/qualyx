@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import {
@@ -9,7 +9,7 @@ import {
   encryptSecret,
   buildIntegrationPreview,
 } from '@qualyx/core';
-import { desc } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { normalizeChannelConfig, validateChannelConfig } from '@/lib/integrations';
 
 const CreateIntegrationSchema = z.object({
@@ -39,27 +39,23 @@ function serializeIntegration(row: typeof schema.integrations.$inferSelect) {
 }
 
 export async function GET(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const rows = await db
     .select()
     .from(schema.integrations)
+    .where(eq(schema.integrations.workspaceId, access.workspace.id))
     .orderBy(desc(schema.integrations.updatedAt));
 
   return NextResponse.json(rows.map(serializeIntegration));
 }
 
 export async function POST(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  if (!isAdminIdentity(identity)) {
-    return NextResponse.json({ error: 'Admin role required to manage integrations' }, { status: 403 });
-  }
+  const gate = await requireWorkspace(request, 'manage');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody(request);
   if (!bodyRes.ok) return bodyRes.response;
@@ -90,6 +86,7 @@ export async function POST(request: Request) {
     .insert(schema.integrations)
     .values({
       id: newId,
+      workspaceId: access.workspace.id,
       type: parsed.data.type,
       name: parsed.data.name,
       enabled: parsed.data.enabled,
@@ -97,7 +94,7 @@ export async function POST(request: Request) {
       notifyOn: parsed.data.notifyOn,
       configEncrypted,
       configPreview,
-      createdBy: identity.userId ?? null,
+      createdBy: access.userId ?? null,
     })
     .returning();
 

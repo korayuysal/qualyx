@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
 import type PgBoss from 'pg-boss';
-import { schema, JOB_RUN_SCENARIO } from '@qualyx/core';
+import { schema, JOB_RUN_SCENARIO, DEFAULT_WORKSPACE_ID } from '@qualyx/core';
 
 // The watchdog reads and writes through @qualyx/core's getDb(): point it at a throwaway Postgres.
 let testDb: ReturnType<typeof drizzle<typeof schema>>;
@@ -56,11 +56,11 @@ function fakeBoss(jobs: Record<string, { state: string }> = {}) {
 async function insertRun(minutesAgo: number, extra: Partial<typeof schema.runs.$inferInsert> = {}) {
   const [scenario] = await testDb
     .insert(schema.scenarios)
-    .values({ name: 'Checkout', prompt: 'Buy a ticket', url: 'https://shop.example.com' })
+    .values({ workspaceId: DEFAULT_WORKSPACE_ID, name: 'Checkout', prompt: 'Buy a ticket', url: 'https://shop.example.com' })
     .returning();
   const [run] = await testDb
     .insert(schema.runs)
-    .values({ scenarioId: scenario.id, startedAt: new Date(NOW.getTime() - minutesAgo * MIN), ...extra })
+    .values({ workspaceId: DEFAULT_WORKSPACE_ID, scenarioId: scenario.id, startedAt: new Date(NOW.getTime() - minutesAgo * MIN), ...extra })
     .returning();
   return run;
 }

@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { HttpUrlSchema, schema } from '@qualyx/core';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { parse as parseYaml } from 'yaml';
 
 const ChannelIdsSchema = z.array(z.string().uuid()).max(20);
@@ -13,8 +13,9 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -22,7 +23,7 @@ export async function GET(
   const [scenario] = await db
     .select()
     .from(schema.scenarios)
-    .where(eq(schema.scenarios.id, id))
+    .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!scenario) {
@@ -36,8 +37,9 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -106,10 +108,13 @@ export async function PATCH(
       );
     }
     validatedChannels = parsedCh.data;
+    if ((await foreignChannelIds(access.workspace.id, validatedChannels)).length > 0) {
+      return NextResponse.json({ error: 'notificationChannelIds must be channels of this workspace' }, { status: 400 });
+    }
   }
 
   const updates: Partial<typeof schema.scenarios.$inferInsert> = {
-    updatedBy: identity.userId ?? null,
+    updatedBy: access.userId ?? null,
     updatedAt: new Date(),
   };
   if (name !== undefined) updates.name = name;
@@ -142,7 +147,7 @@ export async function PATCH(
   const [updated] = await db
     .update(schema.scenarios)
     .set(updates)
-    .where(eq(schema.scenarios.id, id))
+    .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id)))
     .returning();
 
   if (!updated) {
@@ -156,13 +161,18 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  await db.delete(schema.scenarios).where(eq(schema.scenarios.id, id));
+  const deleted = await db
+    .delete(schema.scenarios)
+    .where(and(eq(schema.scenarios.id, id), eq(schema.scenarios.workspaceId, access.workspace.id)))
+    .returning({ id: schema.scenarios.id });
+  if (deleted.length === 0) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
   return NextResponse.json({ success: true });
 }

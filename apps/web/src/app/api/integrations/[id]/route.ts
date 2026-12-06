@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { schema, encryptSecret, buildIntegrationPreview } from '@qualyx/core';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { normalizeChannelConfig, validateChannelConfig } from '@/lib/integrations';
 
 const PatchIntegrationSchema = z.object({
@@ -19,10 +19,9 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) {
@@ -32,7 +31,7 @@ export async function GET(
   const [row] = await db
     .select()
     .from(schema.integrations)
-    .where(eq(schema.integrations.id, id))
+    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!row) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
@@ -57,13 +56,9 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  if (!isAdminIdentity(identity)) {
-    return NextResponse.json({ error: 'Admin role required to manage integrations' }, { status: 403 });
-  }
+  const gate = await requireWorkspace(request, 'manage');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) {
@@ -73,7 +68,7 @@ export async function PATCH(
   const [existing] = await db
     .select()
     .from(schema.integrations)
-    .where(eq(schema.integrations.id, id))
+    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!existing) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
@@ -113,7 +108,7 @@ export async function PATCH(
   const [updated] = await db
     .update(schema.integrations)
     .set(updates)
-    .where(eq(schema.integrations.id, id))
+    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
     .returning();
 
   return NextResponse.json({
@@ -135,29 +130,31 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  if (!isAdminIdentity(identity)) {
-    return NextResponse.json({ error: 'Admin role required to delete integrations' }, { status: 403 });
-  }
+  const gate = await requireWorkspace(request, 'manage');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) {
     return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
   }
 
-  await db.transaction(async (tx) => {
-    await tx.delete(schema.integrations).where(eq(schema.integrations.id, id));
+  const found = await db.transaction(async (tx) => {
+    const deleted = await tx
+      .delete(schema.integrations)
+      .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
+      .returning({ id: schema.integrations.id });
+    if (deleted.length === 0) return false;
     // Clean up any dangling references in scenario/schedule channel arrays
     await tx.execute(
-      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE notification_channel_ids ? ${id}`,
+      sql`UPDATE scenarios SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
     );
     await tx.execute(
-      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE notification_channel_ids ? ${id}`,
+      sql`UPDATE schedules SET notification_channel_ids = (notification_channel_ids - ${id}) WHERE workspace_id = ${access.workspace.id} AND notification_channel_ids ? ${id}`,
     );
+    return true;
   });
+  if (!found) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
 
   return NextResponse.json({ success: true });
 }

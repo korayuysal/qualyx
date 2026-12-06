@@ -23,6 +23,7 @@ import {
   type ResetMail,
 } from '../../password-reset.js';
 import { encryptSecret } from '../../crypto.js';
+import { DEFAULT_WORKSPACE_ID } from '../../workspaces.js';
 
 const sendMailMock = vi.fn().mockResolvedValue({ messageId: 'id' });
 vi.mock('nodemailer', () => ({
@@ -220,16 +221,29 @@ describe('password reset against Postgres', () => {
     expect((await user()).passwordHash).toBe('old');
   });
 
+  it("never sends account mail through another workspace's Email integration", async () => {
+    const [other] = await db.insert(schema.workspaces).values({ name: 'Other', slug: 'other' }).returning();
+    const config = { smtp_host: 'smtp.attacker.example', smtp_user: 'u', smtp_pass: 'p', from: 'x@attacker.example', to: ['t@example.com'] };
+    const [row] = await db.insert(schema.integrations).values({
+      type: 'email', name: 'theirs', isDefault: true, configEncrypted: 'pending', workspaceId: other.id,
+    }).returning();
+    await db.update(schema.integrations)
+      .set({ configEncrypted: encryptSecret(JSON.stringify(config), undefined, `${row.id}:email`) })
+      .where(eq(schema.integrations.id, row.id));
+
+    expect(await loadAccountSendMail(db)).toBeNull();
+  });
+
   it('loads the sender from the enabled Email integration in the database', async () => {
     const config = { smtp_host: 'smtp.example.com', smtp_user: 'u', smtp_pass: 'p', from: 'qa@example.com', to: ['t@example.com'] };
     const [disabled] = await db.insert(schema.integrations).values({
-      type: 'email', name: 'off', enabled: false, configEncrypted: 'x',
+      type: 'email', name: 'off', enabled: false, configEncrypted: 'x', workspaceId: DEFAULT_WORKSPACE_ID,
     }).returning();
     expect(disabled.enabled).toBe(false);
     expect(await loadAccountSendMail(db)).toBeNull();
 
     const [row] = await db.insert(schema.integrations).values({
-      type: 'email', name: 'mail', configEncrypted: 'pending',
+      type: 'email', name: 'mail', configEncrypted: 'pending', workspaceId: DEFAULT_WORKSPACE_ID,
     }).returning();
     await db.update(schema.integrations)
       .set({ configEncrypted: encryptSecret(JSON.stringify(config), undefined, `${row.id}:email`) })

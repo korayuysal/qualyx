@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { db } from '@/lib/db';
 import { enqueueRun } from '@/lib/queue';
 import { isPlainObject, isValidUuid, parseJsonBody } from '@/lib/http';
 import { schema } from '@qualyx/core';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'run');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody(request);
   if (!bodyRes.ok) return bodyRes.response;
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
   const [scenario] = await db
     .select()
     .from(schema.scenarios)
-    .where(eq(schema.scenarios.id, scenarioId))
+    .where(and(eq(schema.scenarios.id, scenarioId), eq(schema.scenarios.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!scenario) {
@@ -33,10 +34,11 @@ export async function POST(request: Request) {
   const [run] = await db
     .insert(schema.runs)
     .values({
+      workspaceId: access.workspace.id,
       scenarioId,
       status: 'running',
       triggeredBy: 'manual',
-      triggeredByUser: session.user?.id,
+      triggeredByUser: access.userId,
     })
     .returning();
 

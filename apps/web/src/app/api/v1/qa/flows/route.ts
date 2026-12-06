@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { getBoss } from '@/lib/queue';
@@ -38,18 +38,21 @@ const CreateFlowSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const scenarios = await db
     .select()
     .from(schema.scenarios)
+    .where(eq(schema.scenarios.workspaceId, access.workspace.id))
     .orderBy(desc(schema.scenarios.updatedAt))
     .limit(50);
 
-  const schedules = await db.select().from(schema.schedules);
+  const schedules = await db
+    .select()
+    .from(schema.schedules)
+    .where(eq(schema.schedules.workspaceId, access.workspace.id));
   const byScenario = new Map<string, typeof schedules>();
   for (const s of schedules) {
     const arr = byScenario.get(s.scenarioId) ?? [];
@@ -83,10 +86,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody(request);
   if (!bodyRes.ok) return bodyRes.response;
@@ -150,11 +152,20 @@ export async function POST(request: Request) {
 
   // Resolve notification channel IDs (explicit > mentioned channel types > defaults)
   let channelIds = data.notification_channel_ids;
+  if (channelIds && (await foreignChannelIds(access.workspace.id, channelIds)).length > 0) {
+    return NextResponse.json({ error: 'notification_channel_ids must be channels of this workspace' }, { status: 400 });
+  }
   if (channelIds === undefined) {
     const allIntegrations = await db
       .select()
       .from(schema.integrations)
-      .where(and(eq(schema.integrations.enabled, true), ne(schema.integrations.type, 'mailosaur')));
+      .where(
+        and(
+          eq(schema.integrations.workspaceId, access.workspace.id),
+          eq(schema.integrations.enabled, true),
+          ne(schema.integrations.type, 'mailosaur'),
+        ),
+      );
     const matched = new Set<string>();
     for (const chType of compiled.notificationChannels) {
       for (const row of allIntegrations) {
@@ -183,6 +194,7 @@ export async function POST(request: Request) {
     const [sc] = await tx
       .insert(schema.scenarios)
       .values({
+        workspaceId: access.workspace.id,
         name: finalName,
         description: data.description || compiled.summary,
         prompt: compiled.prompt,
@@ -194,8 +206,8 @@ export async function POST(request: Request) {
         notifyOn: finalNotifyOn,
         testDataEnabled: finalTestData,
         paymentTestMode: finalPaymentTestMode,
-        createdBy: identity.userId ?? null,
-        updatedBy: identity.userId ?? null,
+        createdBy: access.userId ?? null,
+        updatedBy: access.userId ?? null,
       })
       .returning();
 
@@ -204,13 +216,14 @@ export async function POST(request: Request) {
       const [insertedSched] = await tx
         .insert(schema.schedules)
         .values({
+          workspaceId: access.workspace.id,
           scenarioId: sc.id,
           cronExpression: scheduleCron,
           humanSchedule: humanSchedule ?? scheduleCron,
           notificationChannelIds: channelIds,
           enabled: true,
           nextRunAt,
-          createdBy: identity.userId ?? null,
+          createdBy: access.userId ?? null,
         })
         .returning();
       sched = insertedSched;
@@ -221,10 +234,11 @@ export async function POST(request: Request) {
       const [insertedRun] = await tx
         .insert(schema.runs)
         .values({
+          workspaceId: access.workspace.id,
           scenarioId: sc.id,
           status: 'running',
-          triggeredBy: identity.mode === 'api_key' ? 'api' : 'manual',
-          triggeredByUser: identity.userId ?? null,
+          triggeredBy: access.mode === 'api_key' ? 'api' : 'manual',
+          triggeredByUser: access.userId ?? null,
         })
         .returning();
       runRow = insertedRun;

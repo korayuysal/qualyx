@@ -1,22 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { getScreenshotsRoot, verifyApiOrSession } from '@/lib/api-auth';
+import { getScreenshotsRoot } from '@/lib/api-auth';
+import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
+import { db } from '@/lib/db';
+import { schema } from '@qualyx/core';
+import { and, eq } from 'drizzle-orm';
 import { isValidUuid } from '@/lib/http';
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string; file: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
   const { id, file } = await params;
+  const gate = await requireWorkspaceOf(request, 'read', () => runWorkspaceId(id), 'Screenshot not found');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
   if (!isValidUuid(id)) {
     return NextResponse.json({ error: 'Screenshot not found' }, { status: 404 });
   }
+
+  const [run] = await db
+    .select({ id: schema.runs.id })
+    .from(schema.runs)
+    .where(and(eq(schema.runs.id, id), eq(schema.runs.workspaceId, access.workspace.id)))
+    .limit(1);
+  if (!run) return NextResponse.json({ error: 'Screenshot not found' }, { status: 404 });
 
   const safeRunId = path.basename(id);
   const safeFile = path.basename(file);

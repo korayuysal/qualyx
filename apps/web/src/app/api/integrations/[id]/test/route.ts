@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isAdminIdentity, verifyApiOrSession } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, isValidUuid } from '@/lib/http';
 import { db } from '@/lib/db';
 import {
@@ -7,19 +7,15 @@ import {
   decryptSecret,
   sendTestIntegrationNotification,
 } from '@qualyx/core';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-  if (!isAdminIdentity(identity)) {
-    return NextResponse.json({ error: 'Admin role required to test integrations' }, { status: 403 });
-  }
+  const gate = await requireWorkspace(request, 'manage');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const { id } = await params;
   if (!isValidUuid(id)) {
@@ -29,7 +25,7 @@ export async function POST(
   const [row] = await db
     .select()
     .from(schema.integrations)
-    .where(eq(schema.integrations.id, id))
+    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!row) return NextResponse.json({ error: 'Integration not found' }, { status: 404 });
@@ -70,7 +66,7 @@ export async function POST(
       lastTestError: outcome.error ?? null,
       updatedAt: now,
     })
-    .where(eq(schema.integrations.id, id));
+    .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)));
 
   return NextResponse.json(
     {

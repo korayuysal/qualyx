@@ -1,12 +1,15 @@
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import Link from 'next/link';
 import { LocalTime } from '@/components/local-time';
+import { requirePageWorkspace } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
+  const access = await requirePageWorkspace();
+  const ws = access.workspace.id;
   const recentRuns = await db
     .select({
       id: schema.runs.id,
@@ -21,6 +24,7 @@ export default async function DashboardPage() {
     })
     .from(schema.runs)
     .leftJoin(schema.scenarios, eq(schema.runs.scenarioId, schema.scenarios.id))
+    .where(eq(schema.runs.workspaceId, ws))
     .orderBy(desc(schema.runs.startedAt))
     .limit(10);
 
@@ -30,21 +34,23 @@ export default async function DashboardPage() {
       totalPassed: sql<number>`coalesce(sum(case when ${schema.runs.status} = 'completed' and ${schema.runs.failed} = 0 then 1 else 0 end), 0)`,
       totalFailed: sql<number>`coalesce(sum(case when ${schema.runs.failed} > 0 or ${schema.runs.status} = 'failed' then 1 else 0 end), 0)`,
     })
-    .from(schema.runs);
+    .from(schema.runs)
+    .where(eq(schema.runs.workspaceId, ws));
 
   const [scenarioCount] = await db
     .select({ count: sql<number>`count(*)` })
-    .from(schema.scenarios);
+    .from(schema.scenarios)
+    .where(eq(schema.scenarios.workspaceId, ws));
 
   const [activeSchedules] = await db
     .select({ count: sql<number>`count(*)` })
     .from(schema.schedules)
-    .where(eq(schema.schedules.enabled, true));
+    .where(and(eq(schema.schedules.workspaceId, ws), eq(schema.schedules.enabled, true)));
 
   const [activeChannels] = await db
     .select({ count: sql<number>`count(*)` })
     .from(schema.integrations)
-    .where(eq(schema.integrations.enabled, true));
+    .where(and(eq(schema.integrations.workspaceId, ws), eq(schema.integrations.enabled, true)));
 
   const totalRunsNum = Number(stats?.totalRuns ?? 0);
   const totalPassedNum = Number(stats?.totalPassed ?? 0);

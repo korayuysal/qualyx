@@ -122,3 +122,15 @@ export type { Database } from './db/index.js';
 // Reporters
 export { ConsoleReporter, printDryRunPreview, printValidationResult, printList } from './reporters/console.js';
 export { generateHtmlReport } from './reporters/html.js';
+
+// Workspaces and roles
+export {
+  DEFAULT_WORKSPACE_ID,
+  WORKSPACE_ROLES,
+  ROLE_DESCRIPTIONS,
+  isWorkspaceRole,
+  roleAllows,
+  workspaceSlug,
+  type WorkspaceRole,
+  type WorkspacePermission,
+} from './workspaces.js';

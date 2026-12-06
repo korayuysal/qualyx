@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { requireWorkspace } from '@/lib/workspace';
 import { parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { compileQaBriefToFlow, schema } from '@qualyx/core';
 import { previewNextRuns, validateCron } from '@/lib/cron';
+import { eq } from 'drizzle-orm';
 
 const CompileBodySchema = z.object({
   brief: z.string().trim().min(3, 'Please describe what you want to test'),
@@ -13,10 +14,9 @@ const CompileBodySchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody(request);
   if (!bodyRes.ok) return bodyRes.response;
@@ -35,7 +35,10 @@ export async function POST(request: Request) {
     name: parsed.data.name || undefined,
   });
 
-  const allIntegrations = await db.select().from(schema.integrations);
+  const allIntegrations = await db
+    .select()
+    .from(schema.integrations)
+    .where(eq(schema.integrations.workspaceId, access.workspace.id));
   // Mailosaur is a test inbox, not a channel that receives reports.
   const enabledIntegrations = allIntegrations.filter((i) => i.enabled && i.type !== 'mailosaur');
   const matchedIds = new Set<string>();

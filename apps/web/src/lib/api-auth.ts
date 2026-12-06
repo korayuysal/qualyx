@@ -11,10 +11,6 @@ export interface ApiAuthResult {
   role?: 'admin' | 'member';
 }
 
-export function isAdminIdentity(identity: ApiAuthResult): boolean {
-  return identity.authorized && (identity.mode === 'api_key' || identity.role === 'admin');
-}
-
 export async function verifyApiOrSession(request: Request): Promise<ApiAuthResult> {
   const configuredKey = (process.env.QUALYX_API_KEY || '').trim();
   const authHeader = request.headers.get('authorization') || '';
@@ -30,6 +26,11 @@ export async function verifyApiOrSession(request: Request): Promise<ApiAuthResul
     }
   }
 
+  return sessionIdentity();
+}
+
+/** The signed-in user, for server components and routes that do not take API keys. */
+export async function sessionIdentity(): Promise<ApiAuthResult> {
   try {
     const session = await auth();
     if (session?.user?.id) {

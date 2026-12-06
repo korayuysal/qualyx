@@ -7,7 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
 import type PgBoss from 'pg-boss';
-import { schema, encryptSecret, generateTestData, type QualyxConfig, type TestResult } from '@qualyx/core';
+import { schema, encryptSecret, generateTestData, DEFAULT_WORKSPACE_ID, type QualyxConfig, type TestResult } from '@qualyx/core';
 
 // A real Postgres for the worker, and an Executor stand-in so no Claude process runs.
 let testDb: ReturnType<typeof drizzle<typeof schema>>;
@@ -66,7 +66,7 @@ async function freshDatabase() {
 async function connectInbox() {
   const [row] = await testDb
     .insert(schema.integrations)
-    .values({ type: 'mailosaur', name: 'Inbox', configEncrypted: 'pending' })
+    .values({ type: 'mailosaur', name: 'Inbox', configEncrypted: 'pending', workspaceId: DEFAULT_WORKSPACE_ID })
     .returning();
   await testDb
     .update(schema.integrations)
@@ -83,9 +83,9 @@ async function connectInbox() {
 async function runScenario(values: Partial<typeof schema.scenarios.$inferInsert>) {
   const [scenario] = await testDb
     .insert(schema.scenarios)
-    .values({ name: 'Checkout', url: 'https://shop.example.com', prompt: 'Buy a shirt', ...values })
+    .values({ workspaceId: DEFAULT_WORKSPACE_ID, name: 'Checkout', url: 'https://shop.example.com', prompt: 'Buy a shirt', ...values })
     .returning();
-  const [run] = await testDb.insert(schema.runs).values({ scenarioId: scenario.id }).returning();
+  const [run] = await testDb.insert(schema.runs).values({ workspaceId: scenario.workspaceId, scenarioId: scenario.id }).returning();
   await handleRunScenario([{ id: run.id, data: { runId: run.id, scenarioId: scenario.id } } as PgBoss.Job<never>]);
   return run.id;
 }

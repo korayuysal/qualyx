@@ -3,10 +3,13 @@ import { schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
 import Link from 'next/link';
 import { LocalTime } from '@/components/local-time';
+import { requirePageWorkspace } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
 export default async function RunsPage() {
+  const access = await requirePageWorkspace();
+  const ws = access.workspace.id;
   const runs = await db
     .select({
       id: schema.runs.id,
@@ -24,6 +27,7 @@ export default async function RunsPage() {
     })
     .from(schema.runs)
     .leftJoin(schema.scenarios, eq(schema.runs.scenarioId, schema.scenarios.id))
+    .where(eq(schema.runs.workspaceId, ws))
     .orderBy(desc(schema.runs.startedAt))
     .limit(50);
 

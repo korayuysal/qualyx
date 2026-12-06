@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '@qualyx/core';
-import { freshDatabase, params, request, signInAs, state } from '../helpers';
+import { WS, freshDatabase, params, request, signInAs, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 vi.mock('@/lib/auth', async () => (await import('../helpers')).authModule);
@@ -12,7 +12,7 @@ const schedule = await import('@/app/api/schedules/[id]/route');
 async function addScenario() {
   const [row] = await state.db
     .insert(schema.scenarios)
-    .values({ name: 'Checkout', prompt: 'Buy a shirt', url: 'https://shop.example.com' })
+    .values({ workspaceId: WS, name: 'Checkout', prompt: 'Buy a shirt', url: 'https://shop.example.com' })
     .returning();
   return row;
 }

@@ -23,11 +23,17 @@ forward: to undo one, restore a dump from `/opt/qualyx/backups`.
 - `deploy/.env` (`chmod 600`, copy in 1Password: `qualyx-prod-env`), see `.env.example`.
 - DNS `qualyx.korayuysal.com` -> the server, DNS only; site block in the maskly repo's `infra/Caddyfile`.
 - CD secrets: `software-factory/infra/cd/setup-deploy-secrets.sh korayuysal/qualyx root@91.98.196.67 https://qualyx.korayuysal.com/login`.
-- First user: register with an invite code. Create one on the server:
-  `docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec db psql -U qualyx -c "insert into invite_codes (code) values ('<code>')"`
+- First user: register at `/register` with an invite code into the Default workspace, then make them a platform
+  admin (can create workspaces and open all of them). On the server:
+  `docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec db psql -U qualyx -c "insert into invite_codes (code, workspace_id, role) values ('<code>', '00000000-0000-4000-8000-000000000001', 'admin')"`
+  then, after they sign up: `... psql -U qualyx -c "update users set role = 'admin' where email = '<email>'"`.
+  Everyone else gets invite codes from the Workspace page.
+- Workspaces: everything belongs to one workspace; roles per workspace are admin, editor, runner, viewer. API
+  clients (the API key, MCP) pick one with the `X-Qualyx-Workspace` header (id or slug); without it they use the
+  oldest workspace.
 
 - Password reset ("Forgot password?" on the login page) sends through the enabled Email integration
-  (Integrations page; the default one if there are several). Links expire after 30 minutes.
+  (Integrations page of the Default workspace; the default one if there are several). Links expire after 30 minutes.
   Provider SMTP or Cloudflare Email Sending (account ID + API token with Email Sending permission; the from
   domain must be set up for sending; the Workers Free plan only delivers to verified addresses).
 

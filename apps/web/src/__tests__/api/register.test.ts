@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import bcryptjs from 'bcryptjs';
 import { eq } from 'drizzle-orm';
 import { schema } from '@qualyx/core';
-import { freshDatabase, request, state } from '../helpers';
+import { WS, freshDatabase, request, state } from '../helpers';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 
@@ -11,7 +11,7 @@ const register = await import('@/app/api/auth/register/route');
 const account = { email: 'new@example.com', password: 'correct horse battery', name: 'New User' };
 
 async function addInvite(code: string, expiresAt?: Date) {
-  await state.db.insert(schema.inviteCodes).values({ code, expiresAt: expiresAt ?? null });
+  await state.db.insert(schema.inviteCodes).values({ code, workspaceId: WS, expiresAt: expiresAt ?? null });
 }
 
 describe('POST /api/auth/register', () => {

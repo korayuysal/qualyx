@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { getScreenshotsRoot, verifyApiOrSession } from '@/lib/api-auth';
+import { getScreenshotsRoot } from '@/lib/api-auth';
+import { requireWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 import { schema } from '@qualyx/core';
 import { isValidUuid } from '@/lib/http';
 
@@ -11,17 +12,15 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
   const { id } = await context.params;
+  const gate = await requireWorkspaceOf(request, 'read', () => runWorkspaceId(id), 'Run not found');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
   if (!isValidUuid(id)) return NextResponse.json({ error: 'Run not found' }, { status: 404 });
   const [run] = await db
     .select()
     .from(schema.runs)
-    .where(eq(schema.runs.id, id))
+    .where(and(eq(schema.runs.id, id), eq(schema.runs.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!run) {

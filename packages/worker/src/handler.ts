@@ -200,6 +200,7 @@ export async function reportStoppedRun(job: RunScenarioJob, message: string): Pr
     const db = getDb();
     const [scenario] = await db
       .select({
+        workspaceId: schema.scenarios.workspaceId,
         name: schema.scenarios.name,
         severity: schema.scenarios.severity,
         notifyOn: schema.scenarios.notifyOn,
@@ -232,6 +233,7 @@ export async function reportStoppedRun(job: RunScenarioJob, message: string): Pr
 
     await dispatchDbIntegrations({
       runId: job.runId,
+      workspaceId: scenario.workspaceId,
       scenarioName: scenario.name,
       runResult,
       reportUrl,
@@ -294,6 +296,8 @@ async function dispatchCallbackWebhook(params: {
 
 async function dispatchDbIntegrations(params: {
   runId: string;
+  /** Channels of other workspaces are never used, even if their ids were passed. */
+  workspaceId: string;
   scenarioName: string;
   runResult: RunResult;
   reportUrl?: string;
@@ -309,11 +313,23 @@ async function dispatchDbIntegrations(params: {
       ? await db
           .select()
           .from(schema.integrations)
-          .where(and(eq(schema.integrations.enabled, true), inArray(schema.integrations.id, validExplicitIds)))
+          .where(
+            and(
+              eq(schema.integrations.workspaceId, params.workspaceId),
+              eq(schema.integrations.enabled, true),
+              inArray(schema.integrations.id, validExplicitIds),
+            ),
+          )
       : await db
           .select()
           .from(schema.integrations)
-          .where(and(eq(schema.integrations.enabled, true), eq(schema.integrations.isDefault, true)));
+          .where(
+            and(
+              eq(schema.integrations.workspaceId, params.workspaceId),
+              eq(schema.integrations.enabled, true),
+              eq(schema.integrations.isDefault, true),
+            ),
+          );
 
   if (rows.length === 0) return;
 
@@ -401,12 +417,18 @@ function decryptIntegrationConfig(row: { id: string; type: string; configEncrypt
 }
 
 /** The enabled Mailosaur test inbox (the default one if there are several), if any. */
-export async function loadMailosaurIntegration(): Promise<MailosaurIntegrationConfig | undefined> {
+export async function loadMailosaurIntegration(workspaceId: string): Promise<MailosaurIntegrationConfig | undefined> {
   // Several enabled inboxes: the default one, else the newest.
   const [row] = await getDb()
     .select()
     .from(schema.integrations)
-    .where(and(eq(schema.integrations.type, 'mailosaur'), eq(schema.integrations.enabled, true)))
+    .where(
+      and(
+        eq(schema.integrations.workspaceId, workspaceId),
+        eq(schema.integrations.type, 'mailosaur'),
+        eq(schema.integrations.enabled, true),
+      ),
+    )
     .orderBy(desc(schema.integrations.isDefault), desc(schema.integrations.createdAt))
     .limit(1);
   if (!row) return undefined;
@@ -446,6 +468,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
 
   const [scenario] = await db
     .select({
+      workspaceId: schema.scenarios.workspaceId,
       name: schema.scenarios.name,
       prompt: schema.scenarios.prompt,
       url: schema.scenarios.url,
@@ -489,7 +512,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
   const yamlWantsTestData = /\bgenerate_test_data:\s*true\b/.test(scenario.yamlContent ?? '');
   const mailosaur =
     scenario.testDataEnabled || yamlWantsTestData || mentionsInbox(scenarioText)
-      ? await loadMailosaurIntegration()
+      ? await loadMailosaurIntegration(scenario.workspaceId)
       : undefined;
 
   let config;
@@ -655,6 +678,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
 
       await dispatchDbIntegrations({
         runId,
+        workspaceId: scenario.workspaceId,
         scenarioName: scenario.name,
         runResult: crashedResult,
         reportUrl,
@@ -743,6 +767,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
   try {
     await dispatchDbIntegrations({
       runId,
+      workspaceId: scenario.workspaceId,
       scenarioName: scenario.name,
       runResult,
       reportUrl,

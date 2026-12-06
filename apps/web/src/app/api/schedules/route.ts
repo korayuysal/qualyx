@@ -1,17 +1,18 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { verifyApiOrSession } from '@/lib/api-auth';
+import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { parseNaturalSchedule, schema } from '@qualyx/core';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { validateCron, computeNextRunAt } from '@/lib/cron';
 
 const ChannelIdsSchema = z.array(z.string().uuid()).max(20);
 
 export async function GET(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'read');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const schedules = await db
     .select({
@@ -29,14 +30,16 @@ export async function GET(request: Request) {
     })
     .from(schema.schedules)
     .innerJoin(schema.scenarios, eq(schema.schedules.scenarioId, schema.scenarios.id))
+    .where(eq(schema.schedules.workspaceId, access.workspace.id))
     .orderBy(desc(schema.schedules.updatedAt));
 
   return NextResponse.json(schedules);
 }
 
 export async function POST(request: Request) {
-  const identity = await verifyApiOrSession(request);
-  if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const gate = await requireWorkspace(request, 'edit');
+  if (!gate.ok) return gate.response;
+  const { access } = gate;
 
   const bodyRes = await parseJsonBody<Record<string, unknown>>(request);
   if (!bodyRes.ok) return bodyRes.response;
@@ -58,6 +61,9 @@ export async function POST(request: Request) {
       );
     }
     notificationChannelIds = chParsed.data;
+    if ((await foreignChannelIds(access.workspace.id, notificationChannelIds)).length > 0) {
+      return NextResponse.json({ error: 'notificationChannelIds must be channels of this workspace' }, { status: 400 });
+    }
   }
 
   if (!cronExpression && scheduleText) {
@@ -89,7 +95,7 @@ export async function POST(request: Request) {
   const [scenario] = await db
     .select({ id: schema.scenarios.id })
     .from(schema.scenarios)
-    .where(eq(schema.scenarios.id, scenarioId))
+    .where(and(eq(schema.scenarios.id, scenarioId), eq(schema.scenarios.workspaceId, access.workspace.id)))
     .limit(1);
 
   if (!scenario) {
@@ -101,13 +107,14 @@ export async function POST(request: Request) {
   const [created] = await db
     .insert(schema.schedules)
     .values({
+      workspaceId: access.workspace.id,
       scenarioId,
       cronExpression,
       humanSchedule: humanSchedule || cronExpression,
       notificationChannelIds,
       enabled,
       nextRunAt,
-      createdBy: identity.userId ?? null,
+      createdBy: access.userId ?? null,
     })
     .returning();
 

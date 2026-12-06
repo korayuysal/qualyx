@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db } from '@/lib/db';
 import { schema } from '@qualyx/core';
-import { eq, asc, desc } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { getScreenshotsRoot } from '@/lib/api-auth';
-import { isValidUuid } from '@/lib/http';
 import { RunDetail } from './run-detail';
+import { pageWorkspaceOf, runWorkspaceId } from '@/lib/workspace';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,12 +16,16 @@ export default async function RunDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  if (!isValidUuid(id)) notFound();
+  // Links from notifications point here: open the run in its own workspace if the user is in it.
+  const runWorkspace = await runWorkspaceId(id);
+  const access = runWorkspace ? await pageWorkspaceOf(runWorkspace) : null;
+  if (!access) notFound();
+  const ws = access.workspace.id;
 
   const [run] = await db
     .select()
     .from(schema.runs)
-    .where(eq(schema.runs.id, id))
+    .where(and(eq(schema.runs.id, id), eq(schema.runs.workspaceId, ws)))
     .limit(1);
 
   if (!run) notFound();
@@ -60,7 +64,7 @@ export default async function RunDetailPage({
       enabled: schema.integrations.enabled,
     })
     .from(schema.integrations)
-    .where(eq(schema.integrations.enabled, true));
+    .where(and(eq(schema.integrations.workspaceId, ws), eq(schema.integrations.enabled, true)));
 
   const shotDir = path.join(getScreenshotsRoot(), id);
   const screenshots = fs.existsSync(shotDir)
