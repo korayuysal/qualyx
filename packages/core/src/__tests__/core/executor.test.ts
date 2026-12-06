@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Executor } from '../../executor.js';
+import { runClaude } from '../../claude-runner.js';
 import type { QualyxConfig, App, Rule } from '../../types/index.js';
 
 // Mock claude-runner
@@ -150,6 +151,107 @@ describe('Executor', () => {
       expect(result).toHaveProperty('totalTests');
       expect(result).toHaveProperty('passed');
       expect(result).toHaveProperty('failed');
+    });
+  });
+
+  describe('abort signal', () => {
+    it('starts no test once the signal is aborted', async () => {
+      const abort = new AbortController();
+      abort.abort();
+      const onTestStart = vi.fn();
+      const executor = new Executor(mockConfig, { signal: abort.signal, callbacks: { onTestStart } });
+
+      await expect(executor.run()).rejects.toThrow();
+      expect(onTestStart).not.toHaveBeenCalled();
+    });
+
+    it('stops before the next test when aborted mid-run', async () => {
+      const abort = new AbortController();
+      const onTestStart = vi.fn();
+      const executor = new Executor(mockConfig, {
+        signal: abort.signal,
+        callbacks: { onTestStart, onTestComplete: () => abort.abort() },
+      });
+
+      await expect(executor.run()).rejects.toThrow();
+      expect(onTestStart).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('generated test data', () => {
+    const shopConfig = (generate: boolean, withMailosaur: boolean): QualyxConfig => ({
+      organization: { name: 'Shop' },
+      apps: [
+        {
+          name: 'shop',
+          url: 'https://shop.example.com',
+          locale: 'cs',
+          rules: [{ id: 'checkout', name: 'Checkout', severity: 'high', steps: ['Buy'], generate_test_data: generate }],
+        },
+      ],
+      ...(withMailosaur ? { integrations: { mailosaur: { api_key: 'k', server_id: 'abcd1234' } } } : {}),
+    });
+
+    it('gives the test generated data and records it on the result', async () => {
+      const result = await new Executor(shopConfig(true, true), { dryRun: true }).run();
+      const testData = result.results[0].testData;
+
+      expect(testData?.locale).toBe('cs');
+      expect(testData?.seed).toBe(`${result.runId}:shop:checkout:0`);
+      expect(testData?.customer.email).toMatch(/@abcd1234\.mailosaur\.net$/);
+    });
+
+    it('gives no data when the rule does not ask for it', async () => {
+      const result = await new Executor(shopConfig(false, true), { dryRun: true }).run();
+      expect(result.results[0].testData).toBeUndefined();
+    });
+
+    it('gives each run of the same executor new data', async () => {
+      const executor = new Executor(shopConfig(true, false), { dryRun: true });
+      const first = await executor.run();
+      const second = await executor.run();
+      expect(second.runId).not.toBe(first.runId);
+      expect(second.results[0].testData?.customer.email).not.toBe(first.results[0].testData?.customer.email);
+    });
+
+    it('gives a retry new people, since the failed attempt may have used the first ones', async () => {
+      vi.mocked(runClaude)
+        .mockResolvedValueOnce({ status: 'failed', steps: [], validations: [], error: 'Timeout waiting for page' })
+        .mockResolvedValueOnce({ status: 'passed', steps: [], validations: [] });
+
+      const result = await new Executor(shopConfig(true, false), { retries: 1 }).run();
+
+      const prompts = vi.mocked(runClaude).mock.calls.map(([prompt]) => prompt);
+      const firstEmail = /- Email: (\S+@example\.com)/.exec(prompts[0])?.[1];
+      expect(firstEmail).toBeDefined();
+      expect(prompts[1]).not.toContain(firstEmail);
+      expect(result.results[0].testData?.seed).toBe(`${result.runId}:shop:checkout:1`);
+    });
+
+    it('gives Claude the Mailosaur key in its environment, not the prompt, and redacts it from results', async () => {
+      const apiKey = 'msk-secret-123456';
+      const basic = Buffer.from(`${apiKey}:`).toString('base64');
+      vi.mocked(runClaude).mockResolvedValueOnce({
+        status: 'failed',
+        steps: [
+          { step: `curl -u ${apiKey}: ...`, status: 'failed', timestamp: '', duration: 0, error: `Authorization: Basic ${basic}` },
+        ],
+        validations: [],
+        error: `leaked ${apiKey}`,
+      });
+      const config = shopConfig(true, false);
+      config.integrations = { mailosaur: { api_key: apiKey, server_id: 'abcd1234' } };
+
+      const result = await new Executor(config, { retries: 0 }).run();
+
+      const [prompt, options] = vi.mocked(runClaude).mock.calls[0];
+      expect(prompt).not.toContain(apiKey);
+      expect(prompt).toContain('MAILOSAUR_API_KEY');
+      expect(options?.env).toEqual({ MAILOSAUR_API_KEY: apiKey, MAILOSAUR_SERVER_ID: 'abcd1234' });
+      const stored = JSON.stringify(result.results[0]);
+      expect(stored).not.toContain(apiKey);
+      expect(stored).not.toContain(basic);
+      expect(result.results[0].error).toBe('leaked [redacted]');
     });
   });
 });

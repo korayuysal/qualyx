@@ -64,6 +64,8 @@ export const scenarios = pgTable('scenarios', {
   validationsJson: jsonb('validations_json').$type<string[] | null>(),
   notificationChannelIds: jsonb('notification_channel_ids').$type<string[]>().notNull().default([]),
   notifyOn: text('notify_on', { enum: ['failure', 'always', 'success'] }).notNull().default('failure'),
+  testDataEnabled: boolean('test_data_enabled').notNull().default(false),
+  paymentTestMode: boolean('payment_test_mode').notNull().default(false),
   createdBy: uuid('created_by').references(() => users.id),
   updatedBy: uuid('updated_by').references(() => users.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -144,6 +146,7 @@ export const testResults = pgTable('test_results', {
   retryCount: integer('retry_count').notNull().default(0),
   stepsJson: jsonb('steps_json'),
   validationsJson: jsonb('validations_json'),
+  testDataJson: jsonb('test_data_json'), // generated customer/traveler data the agent was given
 }, (table) => [
   index('idx_test_results_run_id').on(table.runId),
   index('idx_test_results_status').on(table.status),
@@ -156,7 +159,7 @@ export const testResults = pgTable('test_results', {
 
 export const integrations = pgTable('integrations', {
   id: uuid('id').primaryKey().defaultRandom(),
-  type: text('type', { enum: ['slack', 'teams', 'telegram', 'email', 'sms', 'webhook'] }).notNull(),
+  type: text('type', { enum: ['slack', 'teams', 'telegram', 'email', 'sms', 'webhook', 'mailosaur'] }).notNull(),
   name: text('name').notNull(),
   enabled: boolean('enabled').notNull().default(true),
   isDefault: boolean('is_default').notNull().default(false),

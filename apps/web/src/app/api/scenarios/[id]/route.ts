@@ -57,6 +57,8 @@ export async function PATCH(
     validationsJson,
     notificationChannelIds,
     notifyOn,
+    testDataEnabled,
+    paymentTestMode,
   } = body as {
     name?: string;
     description?: string;
@@ -68,6 +70,8 @@ export async function PATCH(
     validationsJson?: string[] | null;
     notificationChannelIds?: unknown;
     notifyOn?: 'failure' | 'always' | 'success';
+    testDataEnabled?: unknown;
+    paymentTestMode?: unknown;
   };
 
   if (prompt !== undefined && yamlContent !== undefined) {
@@ -115,6 +119,8 @@ export async function PATCH(
   if (validationsJson !== undefined) updates.validationsJson = validationsJson;
   if (validatedChannels !== undefined) updates.notificationChannelIds = validatedChannels;
   if (notifyOn && ['failure', 'always', 'success'].includes(notifyOn)) updates.notifyOn = notifyOn;
+  if (typeof testDataEnabled === 'boolean') updates.testDataEnabled = testDataEnabled;
+  if (typeof paymentTestMode === 'boolean') updates.paymentTestMode = paymentTestMode;
 
   if (prompt !== undefined) {
     updates.prompt = prompt;

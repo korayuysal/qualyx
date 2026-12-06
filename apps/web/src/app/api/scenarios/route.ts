@@ -72,6 +72,8 @@ export async function POST(request: Request) {
           typeof body.notifyOn === 'string' && ['failure', 'always', 'success'].includes(body.notifyOn)
             ? (body.notifyOn as 'failure' | 'always' | 'success')
             : 'failure',
+        testDataEnabled: body.testDataEnabled === true,
+        paymentTestMode: body.paymentTestMode === true,
         createdBy: identity.userId ?? null,
         updatedBy: identity.userId ?? null,
       })

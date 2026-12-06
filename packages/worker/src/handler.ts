@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type PgBoss from 'pg-boss';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   Executor,
   parseConfigFromYaml,
@@ -14,10 +14,15 @@ import {
   decryptSecret,
   dispatchAllStoredIntegrations,
   safeOutboundFetch,
+  RUN_MAX_DURATION_MS,
+  NON_NOTIFICATION_INTEGRATION_TYPES,
+  mentionsInbox,
+  type MailosaurIntegrationConfig,
   type StoredIntegrationRecord,
   type RunResult,
 } from '@qualyx/core';
 import type { RunScenarioJob } from './queue.js';
+import { failRunIfRunning, MSG_TOO_LONG, runWithDeadline } from './watchdog.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -135,7 +140,125 @@ export function persistScreenshot(
 
 export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Promise<void> {
   for (const job of jobs) {
-    await processJob(job);
+    const abort = new AbortController();
+    await runWithDeadline(processJob(job, abort.signal), RUN_MAX_DURATION_MS, async () => {
+      abort.abort();
+      if (await failRunIfRunning(job.data.runId, MSG_TOO_LONG)) {
+        await reportStoppedRun(job.data, MSG_TOO_LONG);
+      }
+    });
+  }
+}
+
+function buildFailedRunResult(p: {
+  runId: string;
+  scenarioId: string;
+  scenarioName: string;
+  severity?: string | null;
+  message: string;
+  totalTests: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+}): RunResult {
+  const nowIso = new Date().toISOString();
+  return {
+    runId: p.runId,
+    startedAt: nowIso,
+    completedAt: nowIso,
+    duration: 0,
+    totalTests: Math.max(p.totalTests, 1),
+    passed: p.passed,
+    failed: Math.max(p.failed, 1),
+    skipped: p.skipped,
+    environment: 'default',
+    results: [
+      {
+        ruleId: p.scenarioId,
+        ruleName: p.scenarioName,
+        appName: p.scenarioName,
+        status: 'failed',
+        severity: p.severity || 'high',
+        startedAt: nowIso,
+        completedAt: nowIso,
+        duration: 0,
+        steps: [],
+        validations: [],
+        error: p.message,
+        retryCount: 0,
+      },
+    ],
+  };
+}
+
+/**
+ * Tell the scenario's channels and the API caller that a run was stopped (deadline or watchdog).
+ * Without the job data (watchdog), there is no callback secret, so no callback is sent.
+ */
+export async function reportStoppedRun(job: RunScenarioJob, message: string): Promise<void> {
+  try {
+    const db = getDb();
+    const [scenario] = await db
+      .select({
+        name: schema.scenarios.name,
+        severity: schema.scenarios.severity,
+        notifyOn: schema.scenarios.notifyOn,
+        notificationChannelIds: schema.scenarios.notificationChannelIds,
+      })
+      .from(schema.scenarios)
+      .where(eq(schema.scenarios.id, job.scenarioId))
+      .limit(1);
+    const [run] = await db
+      .select({ totalTests: schema.runs.totalTests, passed: schema.runs.passed, failed: schema.runs.failed, skipped: schema.runs.skipped })
+      .from(schema.runs)
+      .where(eq(schema.runs.id, job.runId))
+      .limit(1);
+    if (!scenario || !run) return;
+
+    const runResult = buildFailedRunResult({
+      runId: job.runId,
+      scenarioId: job.scenarioId,
+      scenarioName: scenario.name,
+      severity: scenario.severity,
+      message,
+      ...run,
+    });
+    const appUrl = process.env.APP_URL || process.env.AUTH_URL;
+    const baseUrl = appUrl ? appUrl.replace(/\/$/, '') : '';
+    const reportUrl = baseUrl ? `${baseUrl}/runs/${job.runId}` : undefined;
+    const channelIds = Array.from(
+      new Set([...(scenario.notificationChannelIds ?? []), ...(job.notificationChannelIds ?? [])]),
+    ).filter(isValidUuid);
+
+    await dispatchDbIntegrations({
+      runId: job.runId,
+      scenarioName: scenario.name,
+      runResult,
+      reportUrl,
+      explicitChannelIds: channelIds,
+      scenarioNotifyOn: scenario.notifyOn,
+    });
+    await dispatchCallbackWebhook({
+      callbackUrl: job.callbackUrl,
+      callbackSecret: job.callbackSecret,
+      payload: {
+        run_id: job.runId,
+        scenario_id: job.scenarioId,
+        external_ref: job.externalRef ?? null,
+        status: 'failed',
+        passed: run.passed,
+        failed: run.failed,
+        skipped: run.skipped,
+        total_tests: run.totalTests,
+        duration_ms: null,
+        error: message,
+        report_url: reportUrl ?? null,
+        screenshots: [],
+        findings: [],
+      },
+    });
+  } catch (err) {
+    console.warn(`[job:${job.runId}] Could not report stopped run:`, err instanceof Error ? err.message : err);
   }
 }
 
@@ -196,6 +319,7 @@ async function dispatchDbIntegrations(params: {
 
   const records: StoredIntegrationRecord[] = [];
   for (const row of rows) {
+    if (NON_NOTIFICATION_INTEGRATION_TYPES.has(row.type)) continue;
     try {
       let decrypted: string;
       try {
@@ -265,9 +389,51 @@ function collectRunScreenshots(runScreenshotDir: string, runId: string, baseUrl:
     .map((f) => `${baseUrl}/api/v1/qa/runs/${runId}/screenshots/${encodeURIComponent(f)}`);
 }
 
-async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
+function decryptIntegrationConfig(row: { id: string; type: string; configEncrypted: string }): Record<string, unknown> {
+  let decrypted: string;
+  try {
+    decrypted = decryptSecret(row.configEncrypted, undefined, `${row.id}:${row.type}`);
+  } catch {
+    // Fallback for rows encrypted without AAD
+    decrypted = decryptSecret(row.configEncrypted);
+  }
+  return JSON.parse(decrypted) as Record<string, unknown>;
+}
+
+/** The enabled Mailosaur test inbox (the default one if there are several), if any. */
+export async function loadMailosaurIntegration(): Promise<MailosaurIntegrationConfig | undefined> {
+  // Several enabled inboxes: the default one, else the newest.
+  const [row] = await getDb()
+    .select()
+    .from(schema.integrations)
+    .where(and(eq(schema.integrations.type, 'mailosaur'), eq(schema.integrations.enabled, true)))
+    .orderBy(desc(schema.integrations.isDefault), desc(schema.integrations.createdAt))
+    .limit(1);
+  if (!row) return undefined;
+  try {
+    const config = decryptIntegrationConfig(row);
+    if (typeof config.api_key !== 'string' || typeof config.server_id !== 'string') return undefined;
+    return { api_key: config.api_key, server_id: config.server_id };
+  } catch (err) {
+    console.warn(`[mailosaur] Could not read integration ${row.name}:`, err instanceof Error ? err.message : err);
+    return undefined;
+  }
+}
+
+async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal): Promise<void> {
   const { runId, scenarioId, callbackUrl, callbackSecret, externalRef, notificationChannelIds } = job.data;
   const db = getDb();
+
+  // The watchdog may have failed or the user cancelled the run while its job waited.
+  const [startingRun] = await db
+    .select({ status: schema.runs.status })
+    .from(schema.runs)
+    .where(eq(schema.runs.id, runId))
+    .limit(1);
+  if (startingRun && startingRun.status !== 'running') {
+    console.log(`[job:${runId}] Skipped: run is already ${startingRun.status}`);
+    return;
+  }
   const screenshotsRoot = process.env.QUALYX_SCREENSHOTS_DIR || '/var/lib/qualyx/screenshots';
   const runScreenshotDir = path.join(screenshotsRoot, runId);
   try {
@@ -289,6 +455,8 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       validationsJson: schema.scenarios.validationsJson,
       notificationChannelIds: schema.scenarios.notificationChannelIds,
       notifyOn: schema.scenarios.notifyOn,
+      testDataEnabled: schema.scenarios.testDataEnabled,
+      paymentTestMode: schema.scenarios.paymentTestMode,
     })
     .from(schema.scenarios)
     .where(eq(schema.scenarios.id, scenarioId))
@@ -303,7 +471,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         completedAt: new Date(),
         resultJson: { error: `Scenario ${scenarioId} not found` },
       })
-      .where(eq(schema.runs.id, runId));
+      .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
     return;
   }
 
@@ -313,6 +481,16 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       ...(Array.isArray(notificationChannelIds) ? notificationChannelIds : []),
     ]),
   ).filter(isValidUuid);
+
+  // The inbox (and its API key) only goes to runs that need it: generated test data or a step about email/SMS.
+  const scenarioText = [scenario.prompt, scenario.yamlContent, ...(scenario.stepsJson ?? []), ...(scenario.validationsJson ?? [])]
+    .filter(Boolean)
+    .join('\n');
+  const yamlWantsTestData = /\bgenerate_test_data:\s*true\b/.test(scenario.yamlContent ?? '');
+  const mailosaur =
+    scenario.testDataEnabled || yamlWantsTestData || mentionsInbox(scenarioText)
+      ? await loadMailosaurIntegration()
+      : undefined;
 
   let config;
   try {
@@ -325,10 +503,17 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         severity: scenario.severity,
         steps: scenario.stepsJson,
         validations: scenario.validationsJson,
+        testDataEnabled: scenario.testDataEnabled,
+        paymentTestMode: scenario.paymentTestMode,
+        mailosaur,
       });
     } else if (scenario.yamlContent) {
       const result = parseConfigFromYaml(scenario.yamlContent);
       config = result.config;
+      // A YAML scenario's own Mailosaur settings win over the stored integration.
+      if (mailosaur && !config.integrations?.mailosaur) {
+        config = { ...config, integrations: { ...config.integrations, mailosaur } };
+      }
       if (result.warnings.length > 0) {
         console.warn(`[job:${runId}] Config warnings:`, result.warnings);
       }
@@ -345,7 +530,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         completedAt: new Date(),
         resultJson: { error: message },
       })
-      .where(eq(schema.runs.id, runId));
+      .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
     return;
   }
 
@@ -353,13 +538,14 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
   await db
     .update(schema.runs)
     .set({ totalTests })
-    .where(eq(schema.runs.id, runId));
+    .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
 
   let passedCount = 0;
   let failedCount = 0;
   let skippedCount = 0;
 
   const executor = new Executor(config, {
+    signal,
     callbacks: {
       onTestStart(app, rule) {
         console.log(`[job:${runId}] Test starting: ${app.name} / ${rule.name}`);
@@ -383,6 +569,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           retryCount: result.retryCount,
           stepsJson: result.steps,
           validationsJson: result.validations,
+          testDataJson: result.testData ?? null,
         });
 
         if (result.status === 'passed') passedCount++;
@@ -392,7 +579,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
         await db
           .update(schema.runs)
           .set({ passed: passedCount, failed: failedCount, skipped: skippedCount })
-          .where(eq(schema.runs.id, runId));
+          .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')));
 
         console.log(`[job:${runId}] Test complete: ${result.appName} / ${result.ruleName} → ${result.status}`);
 
@@ -402,8 +589,10 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           .where(eq(schema.runs.id, runId))
           .limit(1);
 
-        if (currentRun?.status === 'cancelled') {
-          throw new Error('Run cancelled by user');
+        if (currentRun?.status !== 'running') {
+          throw new Error(
+            currentRun?.status === 'cancelled' ? 'Run cancelled by user' : 'Run stopped: it is no longer running',
+          );
         }
       },
 
@@ -430,8 +619,13 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
       .limit(1);
 
     const isCancelled = currentRun?.status === 'cancelled';
+    if (currentRun && currentRun.status !== 'running' && !isCancelled) {
+      // Already failed by the deadline or the watchdog, which set the reason: keep it.
+      console.log(`[job:${runId}] Stopped (${currentRun.status}): ${message}`);
+      return;
+    }
     if (!isCancelled) {
-      await db
+      const updated = await db
         .update(schema.runs)
         .set({
           status: 'failed',
@@ -439,36 +633,25 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           duration: 0,
           resultJson: { error: message },
         })
-        .where(eq(schema.runs.id, runId));
+        .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')))
+        .returning({ id: schema.runs.id });
+      if (updated.length === 0) {
+        // The deadline or the watchdog stopped it meanwhile and already reported it.
+        console.log(`[job:${runId}] Stopped elsewhere: ${message}`);
+        return;
+      }
 
-      const nowIso = new Date().toISOString();
-      const crashedResult: RunResult = {
+      const crashedResult = buildFailedRunResult({
         runId,
-        startedAt: nowIso,
-        completedAt: nowIso,
-        duration: 0,
-        totalTests: Math.max(totalTests, 1),
+        scenarioId,
+        scenarioName: scenario.name,
+        severity: scenario.severity,
+        message,
+        totalTests,
         passed: passedCount,
-        failed: Math.max(failedCount, 1),
+        failed: failedCount,
         skipped: skippedCount,
-        environment: 'default',
-        results: [
-          {
-            ruleId: scenarioId,
-            ruleName: scenario.name,
-            appName: scenario.name,
-            status: 'failed',
-            severity: scenario.severity || 'high',
-            startedAt: nowIso,
-            completedAt: nowIso,
-            duration: 0,
-            steps: [],
-            validations: [],
-            error: message,
-            retryCount: 0,
-          },
-        ],
-      };
+      });
 
       await dispatchDbIntegrations({
         runId,
@@ -507,7 +690,7 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
   // Phase 2: Persist final run outcome with retry before post-run notifications
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      await db
+      const updated = await db
         .update(schema.runs)
         .set({
           status: runResult.failed > 0 ? 'failed' : 'completed',
@@ -519,7 +702,12 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>): Promise<void> {
           skipped: runResult.skipped,
           resultJson: runResult,
         })
-        .where(eq(schema.runs.id, runId));
+        .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')))
+        .returning({ id: schema.runs.id });
+      if (updated.length === 0) {
+        console.log(`[job:${runId}] Finished after the run was stopped; result not saved.`);
+        return;
+      }
       break;
     } catch (persistErr) {
       console.warn(`[job:${runId}] Failed to persist final status (attempt ${attempt}/3):`, persistErr);

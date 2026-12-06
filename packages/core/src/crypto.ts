@@ -151,6 +151,11 @@ export function buildIntegrationPreview(
         url: typeof config.url === 'string' ? maskUrl(config.url) : '',
         signed: Boolean(config.secret),
       };
+    case 'mailosaur':
+      return {
+        server_id: typeof config.server_id === 'string' ? config.server_id : '',
+        api_key: typeof config.api_key === 'string' ? maskSecretValue(config.api_key) : '',
+      };
     default:
       return {};
   }

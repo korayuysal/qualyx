@@ -97,7 +97,8 @@ export async function runClaude(
   }
 
   const args = buildClaudeArgs();
-  const output = await executeClaudeProcess(args, prompt, opts.timeout);
+  opts.signal?.throwIfAborted();
+  const output = await executeClaudeProcess(args, prompt, opts.timeout, opts.signal, opts.env);
   return parseClaudeResponse(output);
 }
 
@@ -105,7 +106,13 @@ export async function runClaude(
  * Execute the Claude Code CLI process and capture output.
  * Uses stdin to pass the prompt for better handling of long prompts.
  */
-async function executeClaudeProcess(args: string[], prompt: string, timeout: number): Promise<string> {
+async function executeClaudeProcess(
+  args: string[],
+  prompt: string,
+  timeout: number,
+  signal?: AbortSignal,
+  extraEnv: Record<string, string> = {},
+): Promise<string> {
   return new Promise((resolve, reject) => {
     let stdout = '';
     let stderr = '';
@@ -115,6 +122,7 @@ async function executeClaudeProcess(args: string[], prompt: string, timeout: num
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
+        ...extraEnv,
         // Ensure Claude uses the right settings
         NO_COLOR: '1', // Disable color output for easier parsing
       },
@@ -127,6 +135,17 @@ async function executeClaudeProcess(args: string[], prompt: string, timeout: num
         reject(new ClaudeRunnerError(`Claude execution timed out after ${timeout}ms`));
       }
     }, timeout);
+
+    const onAbort = () => {
+      if (!isResolved) {
+        isResolved = true;
+        clearTimeout(timeoutId);
+        claude.kill('SIGTERM');
+        reject(new ClaudeRunnerError('Claude execution aborted'));
+      }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    claude.on('close', () => signal?.removeEventListener('abort', onAbort));
 
     // Write prompt to stdin and close it
     claude.stdin.write(prompt);

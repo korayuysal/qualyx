@@ -17,6 +17,7 @@ export {
   detectNotifyPolicy,
 } from './flow-compiler.js';
 export type { CompiledQaFlow, ParsedNaturalSchedule } from './flow-compiler.js';
+export { briefNeedsTestData } from './flow-compiler.js';
 export {
   encryptSecret,
   decryptSecret,
@@ -50,6 +51,7 @@ export {
   dispatchAllStoredIntegrations,
   sendTestIntegrationNotification,
   shouldTriggerPolicy,
+  NON_NOTIFICATION_INTEGRATION_TYPES,
 } from './integrations/dispatcher.js';
 export type {
   StoredIntegrationType,
@@ -68,7 +70,10 @@ export {
   MailosaurNotifier,
   sendMailosaurNotification,
   buildMailosaurPromptHint,
+  checkMailosaurServer,
 } from './integrations/mailosaur.js';
+export { generateTestData, mailosaurEmailDomain, resolveTestDataLocale, mentionsInbox, redactSecrets } from './test-data.js';
+export type { TestDataSet, TestPerson, TestAddress, TestPaymentCard, TestDataOptions } from './test-data.js';
 export { fetchJiraContext, parseJiraKey, JiraContextError } from './integrations/jira-context.js';
 export { fetchFigmaContext, parseFigmaUrl, FigmaContextError } from './integrations/figma-context.js';
 
@@ -101,7 +106,13 @@ export {
 export type { PasswordResetStore, PasswordResetDeps, ResetPasswordResult, ResetMail, SendMail, QualyxPgDatabase } from './password-reset.js';
 
 // Job queue
-export { JOB_RUN_SCENARIO, enqueueRunJob } from './run-queue.js';
+export {
+  JOB_RUN_SCENARIO,
+  RUN_START_TIMEOUT_MS,
+  RUN_MAX_DURATION_MS,
+  RUN_QUEUE_OPTIONS,
+  enqueueRunJob,
+} from './run-queue.js';
 export type { RunScenarioJobData, RunQueueSender } from './run-queue.js';
 
 // Database (PostgreSQL)

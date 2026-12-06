@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { LocalTime } from '@/components/local-time';
+import { TestDataSettings } from '../test-data-settings';
 
 interface Scenario {
   id: string;
@@ -17,6 +18,8 @@ interface Scenario {
   validationsJson: string[] | null;
   notificationChannelIds: string[];
   notifyOn: 'failure' | 'always' | 'success';
+  testDataEnabled: boolean;
+  paymentTestMode: boolean;
   updatedAt: string;
 }
 
@@ -68,6 +71,8 @@ export function ScenarioEditor({
   const [validations, setValidations] = useState<string[]>(scenario.validationsJson || []);
   const [selectedChannels, setSelectedChannels] = useState<string[]>(scenario.notificationChannelIds || []);
   const [notifyOn, setNotifyOn] = useState<'failure' | 'always' | 'success'>(scenario.notifyOn || 'failure');
+  const [testDataEnabled, setTestDataEnabled] = useState(scenario.testDataEnabled);
+  const [paymentTestMode, setPaymentTestMode] = useState(scenario.paymentTestMode);
   const [advancedOpen, setAdvancedOpen] = useState(scenario.prompt === null);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
@@ -91,6 +96,8 @@ export function ScenarioEditor({
       validationsJson: validations.length > 0 ? validations : null,
       notificationChannelIds: selectedChannels,
       notifyOn,
+      testDataEnabled,
+      paymentTestMode,
     };
     if (advancedOpen) {
       body.yamlContent = yaml;
@@ -302,6 +309,15 @@ export function ScenarioEditor({
                 />
               </div>
             </>
+          )}
+
+          {!advancedOpen && (
+            <TestDataSettings
+              testDataEnabled={testDataEnabled}
+              onTestDataChange={setTestDataEnabled}
+              paymentTestMode={paymentTestMode}
+              onPaymentTestModeChange={setPaymentTestMode}
+            />
           )}
 
           {/* Notification Channels Binding */}
