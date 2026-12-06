@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, like, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, like, lt, or, sql, type SQL } from 'drizzle-orm';
 import { schema } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { isValidUuid } from '@/lib/http';
@@ -11,6 +11,7 @@ export interface AuditFilter {
   actorUserId?: string | null;
   targetId?: string | null;
   from?: Date | null;
+  /** Exclusive. */
   to?: Date | null;
   /** Id of the last event of the previous page. */
   before?: string | null;
@@ -34,13 +35,15 @@ export async function queryAuditEvents(filter: AuditFilter, max = AUDIT_PAGE_MAX
     const escaped = action.replace(/[\\%_]/g, (c) => `\\${c}`);
     where.push(action.includes('.') ? eq(e.action, action) : like(e.action, `${escaped}.%`));
   }
-  if (filter.actorUserId && isValidUuid(filter.actorUserId)) where.push(eq(e.actorUserId, filter.actorUserId));
+  if (filter.actorUserId) where.push(eq(e.actorUserId, filter.actorUserId));
   if (filter.targetId) where.push(eq(e.targetId, filter.targetId));
   if (filter.from) where.push(gte(e.createdAt, filter.from));
-  if (filter.to) where.push(lte(e.createdAt, filter.to));
-  if (filter.before && isValidUuid(filter.before)) {
-    // Compare in the database: created_at has microseconds that a JS Date would drop.
-    const cursor = sql`(select ${e.createdAt} from ${e} where ${e.id} = ${filter.before})`;
+  if (filter.to) where.push(lt(e.createdAt, filter.to));
+  if (filter.before) {
+    // Compare in the database: created_at has microseconds that a JS Date would drop. The cursor must be an event
+    // of the same log, or its timestamp would leak another workspace's activity.
+    const sameLog = filter.workspaceId ? sql`${e.workspaceId} = ${filter.workspaceId}` : sql`${e.workspaceId} is null`;
+    const cursor = sql`(select ${e.createdAt} from ${e} where ${e.id} = ${filter.before} and ${sameLog})`;
     where.push(or(lt(e.createdAt, cursor), and(eq(e.createdAt, cursor), lt(e.id, filter.before)))!);
   }
 
@@ -66,34 +69,35 @@ export async function queryAuditEvents(filter: AuditFilter, max = AUDIT_PAGE_MAX
     .limit(limit);
 }
 
-/** Parse filter query parameters; a bad date is an error, not silently ignored. */
+/** Parse filter query parameters; a bad value is an error, not silently ignored. */
 export function parseAuditParams(params: URLSearchParams): { ok: true; filter: Omit<AuditFilter, 'workspaceId'> } | { ok: false; error: string } {
   const date = (name: string) => {
     const raw = params.get(name);
     if (!raw) return { value: null };
     const d = new Date(raw);
     if (Number.isNaN(d.getTime())) return { error: `${name} must be a date` };
-    // A bare day as "to" means up to the end of that day.
-    if (name === 'to' && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-      d.setUTCDate(d.getUTCDate() + 1);
-      d.setUTCMilliseconds(-1);
-    }
+    // A bare day as "to" includes that whole day: stop before the next one.
+    if (name === 'to' && /^\d{4}-\d{2}-\d{2}$/.test(raw)) d.setUTCDate(d.getUTCDate() + 1);
     return { value: d };
   };
   const from = date('from');
   const to = date('to');
   if ('error' in from) return { ok: false, error: from.error! };
   if ('error' in to) return { ok: false, error: to.error! };
-  const limit = Number(params.get('limit') ?? 50);
+  for (const name of ['actor', 'before']) {
+    const value = params.get(name);
+    if (value && !isValidUuid(value)) return { ok: false, error: `${name} must be an id` };
+  }
+  const limit = Number(params.get('limit') || 50);
   return {
     ok: true,
     filter: {
       action: params.get('action'),
-      actorUserId: params.get('actor'),
+      actorUserId: params.get('actor') || null,
       targetId: params.get('target'),
       from: from.value,
       to: to.value,
-      before: params.get('before'),
+      before: params.get('before') || null,
       limit: Number.isFinite(limit) ? limit : 50,
     },
   };

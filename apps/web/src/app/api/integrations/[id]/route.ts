@@ -107,14 +107,13 @@ export async function PATCH(
   }
 
   const updated = await db.transaction(async (tx) => {
-    const [row] = await tx
-      .update(schema.integrations)
-      .set(updates)
-      .where(and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id)))
-      .returning();
-    if (!row) return null;
+    const where = and(eq(schema.integrations.id, id), eq(schema.integrations.workspaceId, access.workspace.id));
+    // Read again under a lock, so a concurrent change cannot make the logged field list wrong.
+    const [before] = await tx.select().from(schema.integrations).where(where).for('update');
+    if (!before) return null;
+    const [row] = await tx.update(schema.integrations).set(updates).where(where).returning();
     // Only field names: the config holds secrets.
-    const changed = changedFields(existing, updates, ['updatedAt', 'configEncrypted', 'configPreview']);
+    const changed = changedFields(before, updates, ['updatedAt', 'configEncrypted', 'configPreview']);
     if (parsed.data.config !== undefined) changed.push('config');
     await audit(tx, access, request, {
       action: 'integration.update',

@@ -34,8 +34,8 @@ async function main() {
   await ensureScheduleTick(boss);
   console.log(`Schedule tick registered (${JOB_SCHEDULE_TICK}).`);
 
-  await boss.work<object>(JOB_AUDIT_RETENTION, { batchSize: 1 }, () => handleAuditRetention());
   await ensureAuditRetention(boss);
+  await boss.work<object>(JOB_AUDIT_RETENTION, { batchSize: 1 }, () => handleAuditRetention());
 
   // Graceful shutdown
   const shutdown = async () => {

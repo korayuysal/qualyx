@@ -35,6 +35,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' && v) params.set(k, v);
   const platform = params.get('scope') === 'platform' && access.isPlatformAdmin;
+  if (!platform) params.delete('scope');
   const parsed = parseAuditParams(params);
   const events = parsed.ok
     ? await queryAuditEvents({ ...parsed.filter, limit: PAGE, workspaceId: platform ? null : access.workspace.id })

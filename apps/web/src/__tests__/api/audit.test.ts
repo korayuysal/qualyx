@@ -402,6 +402,28 @@ describe('GET /api/audit', () => {
     expect(new Set(seen).size).toBe(7);
   });
 
+  it('filters by actor and target, and refuses malformed ids and foreign cursors', async () => {
+    const admin = await signInAs('member', { [WS]: 'admin' });
+    const other = await addWorkspace();
+    await state.db.insert(schema.auditEvents).values([
+      { workspaceId: WS, actorType: 'user', actorUserId: admin.id, action: 'scenario.create', targetId: 't1', createdAt: new Date('2026-11-02T00:00:00Z') },
+      { workspaceId: WS, actorType: 'system', action: 'run.failed', targetId: 't2', createdAt: new Date('2026-11-03T00:00:00Z') },
+    ]);
+    const [foreign] = await state.db
+      .insert(schema.auditEvents)
+      .values({ workspaceId: other.id, actorType: 'system', action: 'run.failed', createdAt: new Date('2026-11-05T00:00:00Z') })
+      .returning();
+    const actions = async (q: string) => (await (await get(q)).json()).events.map((e: { action: string }) => e.action);
+
+    expect(await actions(`?actor=${admin.id}`)).toEqual(['scenario.create']);
+    expect(await actions('?target=t2')).toEqual(['run.failed']);
+    expect(await actions('?limit=')).toHaveLength(2);
+    expect((await get('?actor=alice@example.com')).status).toBe(400);
+    expect((await get('?before=bad')).status).toBe(400);
+    // Another workspace's event id says nothing about this log.
+    expect(await actions(`?before=${foreign.id}`)).toEqual([]);
+  });
+
   it('exports CSV that spreadsheets will not run as formulas', async () => {
     await signInAs('member', { [WS]: 'admin' });
     await state.db.insert(schema.auditEvents).values({

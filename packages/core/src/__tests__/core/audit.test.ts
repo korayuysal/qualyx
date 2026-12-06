@@ -180,7 +180,7 @@ describe('changedFields', () => {
   it('lists the fields whose value differs, ignoring the given ones', () => {
     expect(
       changedFields(
-        { name: 'A', enabled: true, steps: ['a'], updatedAt: 1 },
+        { name: 'A', enabled: true, steps: ['a'], updatedAt: 1, url: 'https://a.example' },
         { name: 'B', enabled: true, steps: ['a', 'b'], updatedAt: 2, url: undefined },
         ['updatedAt'],
       ),

@@ -54,7 +54,8 @@ export async function setAuditActor(exec: Executor, actor: AuditActor): Promise<
 /** Names of the fields in `updates` whose value differs from `before`. Values are not logged: they may be secret. */
 export function changedFields(before: Record<string, unknown>, updates: Record<string, unknown>, ignore: string[] = []): string[] {
   return Object.keys(updates)
-    .filter((k) => !ignore.includes(k))
+    // Drizzle leaves a column alone when its value is undefined.
+    .filter((k) => !ignore.includes(k) && updates[k] !== undefined)
     .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(updates[k] ?? null))
     .sort();
 }
