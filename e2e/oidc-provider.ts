@@ -123,7 +123,8 @@ export function startOidcProvider(): Promise<http.Server> {
       }
       send(res, 404, { error: 'not_found' });
     } catch (err) {
-      send(res, 500, { error: String(err) });
+      console.error('[oidc stand-in]', err); // the details stay in the test log, not the response
+      send(res, 500, { error: 'server_error' });
     }
   });
   return new Promise((resolve, reject) => {
