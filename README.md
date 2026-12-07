@@ -8,6 +8,8 @@
 
 Write tests in plain English. No selectors, no fragile locators, no maintenance headaches. Qualyx uses Claude AI to intelligently navigate and test your web applications.
 
+Documentation: [docs.qualyx.dev](https://docs.qualyx.dev) ([guide](https://docs.qualyx.dev/guide/), [agent skills](https://docs.qualyx.dev/agents/), [API & MCP reference](https://docs.qualyx.dev/api/)).
+
 ```yaml
 rules:
   - id: checkout-flow

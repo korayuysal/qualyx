@@ -15,7 +15,7 @@ info:
     Start a run against any URL. It returns at once with a `run_id`; the test runs in the background.
 
     ```bash
-    curl https://qualyx.korayuysal.com/api/v1/qa/runs \
+    curl https://app.qualyx.dev/api/v1/qa/runs \
       -H "Authorization: Bearer $QUALYX_API_KEY" \
       -H "Content-Type: application/json" \
       -d '{
@@ -32,29 +32,50 @@ info:
 
     ## Authentication
 
-    Send the API key in the `Authorization` header as a bearer token, or in `X-API-Key`. The key is set by
-    whoever runs your Qualyx server (`QUALYX_API_KEY`) and acts with admin rights, so keep it in a secret
-    store and never in client-side code. Requests from a signed-in browser session work too, with that
-    user's role.
+    Use a workspace API key. A workspace admin creates one on the **Workspace** page of the
+    [dashboard](https://app.qualyx.dev/login). A key looks like `qx_...` and is shown only once, so copy it
+    into your secret store straight away. Never put it in client-side code.
 
-    ## Workspaces
+    Send it as a bearer token:
 
-    Everything belongs to a workspace. Pick one with the `X-Qualyx-Workspace` header, by id or slug.
-    Without the header, API-key requests use the oldest workspace. A header that names a workspace you
-    cannot open returns `404`; it never falls back to another one.
+    ```
+    Authorization: Bearer qx_...
+    ```
+
+    or in the `X-API-Key` header. Revoking a key on the Workspace page stops it from working at once.
+
+    ## Workspaces and roles
+
+    Everything belongs to a workspace. Each API key belongs to one workspace and acts there with the role
+    chosen when it was created, so with a workspace key you do not need the `X-Qualyx-Workspace` header.
+    Requests from a signed-in browser session can pick one of the user's workspaces with that header, by id
+    or slug. A header that names a workspace you cannot open returns `404`; it never falls back to another
+    one.
 
     | Role | Can |
     | --- | --- |
     | `viewer` | Read flows, runs and reports |
-    | `runner` | Also start and cancel runs |
-    | `editor` | Also create and change flows and schedules |
-    | `admin` | Everything, plus integrations, members and invites |
+    | `runner` | Also start and cancel runs of saved flows |
+    | `editor` | Also start runs through the API, and create and change flows and schedules |
+    | `admin` | Everything, plus integrations, members, invites and API keys |
+
+    Give each key the lowest role that does the job: `viewer` for a dashboard that reads results, `editor`
+    for CI that starts runs.
+
+    ## Limits
+
+    Each workspace has limits on runs: how many start per day, how many run at the same time, and how much
+    they may spend per month. Over a limit, the API answers `429` with an `error` that says which limit was
+    reached and, where waiting helps, a `Retry-After` header with the seconds to wait.
+
+    A run is stopped after 60 minutes.
 
     ## Errors
 
     Errors are JSON with a human-readable `error`, and the usual status codes: `400` for a bad request,
-    `401` without valid credentials, `403` when your role does not allow the action, `404` for something
-    that does not exist in your workspace, and `503` when the run queue is unavailable.
+    `401` without a valid or with a revoked key, `403` when your role does not allow the action, `404` for
+    something that does not exist in your workspace, `429` over a workspace limit (see **Limits**), and
+    `503` when the run queue is unavailable.
 
     ```json
     { "error": "notification_channel_ids must be channels of this workspace" }
@@ -83,10 +104,11 @@ info:
     ## MCP for AI agents
 
     `POST /api/v1/mcp` is a Model Context Protocol server (JSON-RPC 2.0 over HTTP), so Claude, Cursor and
-    other agents can start and read QA runs as tools. It uses the same key and workspace header.
+    other agents can start and read QA runs as tools. It uses the same API keys, and each tool checks the
+    key's role like the REST endpoints do.
 
     ```bash
-    claude mcp add --transport http qualyx https://qualyx.korayuysal.com/api/v1/mcp \
+    claude mcp add --transport http qualyx https://app.qualyx.dev/api/v1/mcp \
       --header "Authorization: Bearer $QUALYX_API_KEY"
     ```
 
@@ -95,7 +117,8 @@ info:
     `qualyx.send_run_report`.
 
     For tests kept in your repository as `qualyx.yml`, use the `qualyx` CLI instead
-    (`npx qualyx agent install` adds a skill that teaches coding agents to use it).
+    ([guide](https://docs.qualyx.dev/guide/)); `npx qualyx agent install` adds a skill that teaches coding
+    agents to use it ([agent skills](https://docs.qualyx.dev/agents/)).
   contact:
     name: Qualyx on GitHub
     url: https://github.com/korayuysal/qualyx
@@ -103,7 +126,7 @@ info:
     name: MIT
     identifier: MIT
 servers:
-  - url: https://qualyx.korayuysal.com
+  - url: https://app.qualyx.dev
     description: Production
 security:
   - bearerAuth: []
@@ -159,6 +182,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '503':
           description: The run was saved but could not be queued; it is marked failed.
           content:
@@ -275,6 +299,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '503':
           description: The flow was saved, but its first run could not be queued.
           content:
@@ -430,18 +455,19 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: '`Authorization: Bearer <QUALYX_API_KEY>`'
+      description: '`Authorization: Bearer qx_...`, a workspace API key from the Workspace page of the dashboard.'
     apiKeyHeader:
       type: apiKey
       in: header
       name: X-API-Key
+      description: The same workspace API key, for clients that cannot send a bearer token.
 
   parameters:
     Workspace:
       name: X-Qualyx-Workspace
       in: header
       required: false
-      description: Workspace id or slug. Defaults to the oldest workspace.
+      description: Workspace id or slug. Not needed with a workspace API key, which always acts in its own workspace.
       schema: { type: string, example: qa-team }
     RunId:
       name: run_id
@@ -456,7 +482,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
-      description: Missing or wrong API key.
+      description: Missing, wrong or revoked API key.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -473,6 +499,16 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { error: Run not found }
+    TooManyRequests:
+      description: Over a workspace limit on runs per day, runs at the same time, or monthly spend.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again, when waiting helps.
+          schema: { type: integer, example: 120 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Run limit reached for this workspace }
 
   schemas:
     Error:

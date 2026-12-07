@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notifications and integrations · Qualyx Guide</title>
+<meta name="description" content="Send Qualyx results to Slack, Teams, email, Telegram or SMS, file Jira issues and check emails with Mailosaur.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/" aria-current="page">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Guide">
+    <h2>Guide</h2>
+    <ul><li><a href="./">Install and first test</a></li><li><a href="configuration.html">qualyx.yml reference</a></li><li><a href="cli.html">CLI commands</a></li><li><a href="reports.html">Reports and history</a></li><li><a href="schedules.html">Schedules</a></li><li><a href="notifications.html" aria-current="page">Notifications and integrations</a><ul><li><a href="#where">What runs where</a></li><li><a href="#slack">Slack</a></li><li><a href="#teams">Microsoft Teams</a></li><li><a href="#email">Email</a></li><li><a href="#telegram">Telegram</a></li><li><a href="#sms">SMS</a></li><li><a href="#mailosaur">Mailosaur</a></li><li><a href="#jira">Jira</a></li></ul></li><li><a href="self-hosting.html">Self-hosting</a></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>Notifications and integrations</h1>
+<p class="lead">Send run results to your team, file bugs for failed tests, and give tests an inbox to check the
+emails your app sends. Keep every token in <code>${VAR}</code>, never in the file.</p>
+
+<h2 id="where">What runs where</h2>
+<p>All channels below are set in the <code>notifications</code> block of <code>qualyx.yml</code>. Each one has
+<code>on_failure</code> and <code>on_success</code> flags: by default it sends only when a test failed.</p>
+<div class="table"><table>
+  <tr><th>Channel</th><th><code>qualyx run</code></th><th>Qualyx app worker</th></tr>
+  <tr><td>Slack, Microsoft Teams, email</td><td>yes</td><td>yes</td></tr>
+  <tr><td>Jira issues</td><td>yes</td><td>yes</td></tr>
+  <tr><td>Telegram, SMS, Mailosaur</td><td>not yet</td><td>yes</td></tr>
+</table></div>
+<p>In the hosted or self-hosted app you usually set channels on the workspace's Integrations page instead; a flow
+then picks its channels and whether to notify on failure, always, or on success.</p>
+
+<h2 id="slack">Slack</h2>
+<div class="code"><pre><code>notifications:
+  slack:
+    webhook_url: ${SLACK_WEBHOOK_URL}   <span class="c"># an incoming webhook</span>
+    on_failure: true
+    on_success: false
+    channel: &quot;#qa&quot;                      <span class="c"># optional, if the webhook allows it</span>
+    mention_on_failure: [U123456789]    <span class="c"># Slack user ids</span></code></pre></div>
+
+<h2 id="teams">Microsoft Teams</h2>
+<div class="code"><pre><code>notifications:
+  teams:
+    webhook_url: ${TEAMS_WEBHOOK_URL}
+    on_failure: true
+    on_success: false
+    mention_on_failure: [lead@acme.example.com]</code></pre></div>
+
+<h2 id="email">Email</h2>
+<p>Through SMTP (the default) or Cloudflare Email Sending.</p>
+<div class="code"><pre><code>notifications:
+  email:
+    provider: smtp            <span class="c"># or cloudflare</span>
+    smtp_host: smtp.example.com
+    smtp_port: 587            <span class="c"># default</span>
+    smtp_secure: false        <span class="c"># true for port 465</span>
+    smtp_user: ${SMTP_USER}
+    smtp_pass: ${SMTP_PASS}
+    from: qa@acme.example.com
+    to: [team@acme.example.com]
+    on_failure: true
+    on_success: false
+    subject_prefix: &quot;[Qualyx]&quot;  <span class="c"># default</span></code></pre></div>
+<p>For Cloudflare, set <code>provider: cloudflare</code> with <code>cf_account_id</code> (32 characters) and
+<code>cf_api_token</code> instead of the <code>smtp_</code> fields.</p>
+
+<h2 id="telegram">Telegram</h2>
+<div class="code"><pre><code>notifications:
+  telegram:
+    bot_token: ${TELEGRAM_BOT_TOKEN}
+    chat_id: &quot;-1001234567890&quot;
+    message_thread_id: 42     <span class="c"># optional, a topic in the chat</span></code></pre></div>
+
+<h2 id="sms">SMS</h2>
+<p>Through Twilio (the default) or your own SMS gateway webhook. Numbers are in E.164 form.</p>
+<div class="code"><pre><code>notifications:
+  sms:
+    provider: twilio          <span class="c"># or webhook, with webhook_url</span>
+    account_sid: ${TWILIO_ACCOUNT_SID}
+    auth_token: ${TWILIO_AUTH_TOKEN}
+    from: &quot;+15550001111&quot;
+    to: [&quot;+15551234567&quot;]</code></pre></div>
+
+<h2 id="mailosaur">Mailosaur</h2>
+<p>Mailosaur appears in two places. As an <strong>integration</strong>, it gives tests a test inbox: the agent can
+read the emails and text messages your app sends, such as a sign-up confirmation or a one-time code. With
+<code>generate_test_data</code>, the made-up people get addresses on your Mailosaur server.</p>
+<div class="code"><pre><code>integrations:
+  mailosaur:
+    api_key: ${MAILOSAUR_API_KEY}
+    server_id: abcd1234
+    default_inbox: signup@abcd1234.mailosaur.net   <span class="c"># optional</span></code></pre></div>
+<p>As a <strong>notification</strong>, it sends the run report to a Mailosaur address:</p>
+<div class="code"><pre><code>notifications:
+  mailosaur:
+    api_key: ${MAILOSAUR_API_KEY}
+    server_id: abcd1234
+    to: reports@abcd1234.mailosaur.net</code></pre></div>
+
+<h2 id="jira">Jira</h2>
+<p>For each failed test, Qualyx looks for an open issue in the project whose summary contains the rule id. If one
+exists it adds a comment; otherwise it creates an issue. Issues get the labels <code>qualyx</code> and
+<code>automated-test</code> plus any you list.</p>
+<div class="code"><pre><code>integrations:
+  jira:
+    base_url: https://acme.atlassian.net
+    email: ${JIRA_EMAIL}
+    api_token: ${JIRA_API_TOKEN}
+    project_key: QA
+    create_issues: true   <span class="c"># default</span>
+    issue_type: Bug       <span class="c"># default</span>
+    labels: [web]
+    components: [Checkout]</code></pre></div>
+<p><code>qualyx feature-verify</code> reads Jira and Figma with environment variables instead; see
+<a href="cli.html#feature-verify">CLI commands</a>.</p>
+<nav class="pager" aria-label="Pages"><a class="prev" href="schedules.html"><span>Previous</span>Schedules</a><a class="next" href="self-hosting.html"><span>Next</span>Self-hosting</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>
