@@ -198,4 +198,11 @@ describe('restore.sh', () => {
     expect(result.status).toBe(2);
     expect(result.out).toContain('are needed to download latest');
   });
+
+  it('stops when listing the bucket fails', () => {
+    const result = run('restore.sh', { ...S3, STUB_FAIL: 'rclone' }, ['latest', 'qualyx_drill']);
+    expect(result.status).toBe(3);
+    expect(result.out).not.toContain('no backups');
+    expect(calls().some((c) => c.startsWith('pg_restore'))).toBe(false);
+  });
 });

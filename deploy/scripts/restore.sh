@@ -38,7 +38,8 @@ else
   fi
   if [ "$source" = latest ]; then
     # Names carry a UTC timestamp, so the newest sorts last.
-    source=$(rclone_s3 lsf --files-only --include 'qualyx-*.dump.enc' ":s3:$S3_BUCKET/$S3_PREFIX/" | sort | tail -n 1)
+    rclone_s3 lsf --files-only --include 'qualyx-*.dump.enc' ":s3:$S3_BUCKET/$S3_PREFIX/" > "$work/list"
+    source=$(sort "$work/list" | tail -n 1)
     [ -n "$source" ] || { log "no backups in $S3_BUCKET/$S3_PREFIX"; exit 1; }
   fi
   encrypted="$work/$(basename "$source")"
