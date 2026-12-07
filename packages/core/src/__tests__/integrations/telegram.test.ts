@@ -55,7 +55,7 @@ describe('TelegramNotifier', () => {
 
   it('builds HTML-escaped message with report link and thread ID', () => {
     const notifier = new TelegramNotifier({ ...baseConfig, message_thread_id: '42' });
-    const msg = notifier.buildMessage(failedRun, 'Checkout Flow', 'https://qualyx.korayuysal.com/runs/run-tg-001');
+    const msg = notifier.buildMessage(failedRun, 'Checkout Flow', 'https://app.qualyx.dev/runs/run-tg-001');
 
     expect(msg.chat_id).toBe('-100999888777');
     expect(msg.parse_mode).toBe('HTML');
@@ -63,7 +63,7 @@ describe('TelegramNotifier', () => {
     expect(msg.text).toContain('Qualyx QA Run FAILED');
     expect(msg.text).toContain('Checkout &lt;Total&gt; &amp; Tax');
     expect(msg.text).toContain('Expected $49.00 but got &lt;null&gt;');
-    expect(msg.text).toContain('https://qualyx.korayuysal.com/runs/run-tg-001');
+    expect(msg.text).toContain('https://app.qualyx.dev/runs/run-tg-001');
   });
 
   it('dispatches POST request to Telegram Bot API', async () => {
@@ -74,7 +74,7 @@ describe('TelegramNotifier', () => {
     } as Response);
 
     const notifier = new TelegramNotifier(baseConfig);
-    await notifier.send(failedRun, 'Checkout Flow', 'https://qualyx.korayuysal.com/runs/run-tg-001');
+    await notifier.send(failedRun, 'Checkout Flow', 'https://app.qualyx.dev/runs/run-tg-001');
 
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, init] = vi.mocked(fetch).mock.calls[0];
