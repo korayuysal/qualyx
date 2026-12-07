@@ -13,7 +13,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@faker-js/faker": "^10.6.0",
@@ -38,6 +39,20 @@
   },
   "files": [
     "dist",
+    "!dist/__tests__",
     "templates"
-  ]
+  ],
+  "license": "MIT",
+  "author": "Koray Uysal",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/korayuysal/qualyx.git",
+    "directory": "packages/core"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }
