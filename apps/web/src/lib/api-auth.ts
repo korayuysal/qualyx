@@ -1,14 +1,50 @@
 import crypto from 'node:crypto';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { schema } from '@qualyx/core';
-import { eq } from 'drizzle-orm';
+import { hashApiKey, looksLikeApiKey, schema, type WorkspaceRole } from '@qualyx/core';
+import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
 
 export interface ApiAuthResult {
   authorized: boolean;
   mode: 'api_key' | 'session' | 'none';
   userId?: string;
+  /** Platform role: 'admin' opens and manages every workspace. Workspace API keys have none. */
   role?: 'admin' | 'member';
+  /** A workspace API key: it can only act in its own workspace, with its own role. */
+  apiKey?: { id: string; workspaceId: string; role: WorkspaceRole };
+}
+
+/** last_used_at is written at most this often per key, so busy keys do not write on every request. */
+const LAST_USED_RESOLUTION_MS = 60_000;
+
+async function workspaceKeyIdentity(key: string): Promise<ApiAuthResult> {
+  const now = new Date();
+  const [row] = await db
+    .select({ id: schema.apiKeys.id, workspaceId: schema.apiKeys.workspaceId, role: schema.apiKeys.role })
+    .from(schema.apiKeys)
+    .where(
+      and(
+        eq(schema.apiKeys.keyHash, hashApiKey(key)),
+        isNull(schema.apiKeys.revokedAt),
+        or(isNull(schema.apiKeys.expiresAt), gt(schema.apiKeys.expiresAt, now)),
+      ),
+    )
+    .limit(1);
+  if (!row) return { authorized: false, mode: 'none' };
+
+  await db
+    .update(schema.apiKeys)
+    .set({ lastUsedAt: now })
+    .where(
+      and(
+        eq(schema.apiKeys.id, row.id),
+        or(
+          isNull(schema.apiKeys.lastUsedAt),
+          lt(schema.apiKeys.lastUsedAt, new Date(now.getTime() - LAST_USED_RESOLUTION_MS)),
+        ),
+      ),
+    );
+  return { authorized: true, mode: 'api_key', apiKey: row };
 }
 
 export async function verifyApiOrSession(request: Request): Promise<ApiAuthResult> {
@@ -18,6 +54,10 @@ export async function verifyApiOrSession(request: Request): Promise<ApiAuthResul
     ? authHeader.slice(7).trim()
     : (request.headers.get('x-api-key') || '').trim();
 
+  // A wrong, revoked or expired workspace key is refused outright, even next to a valid session cookie.
+  if (looksLikeApiKey(bearer)) return workspaceKeyIdentity(bearer);
+
+  // The server-wide key (QUALYX_API_KEY) acts as a platform admin. Kept for existing setups; prefer workspace keys.
   if (configuredKey && bearer) {
     const a = Buffer.from(bearer);
     const b = Buffer.from(configuredKey);

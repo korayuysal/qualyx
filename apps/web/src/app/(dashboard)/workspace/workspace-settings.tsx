@@ -10,6 +10,15 @@ interface Member {
   email: string;
   role: string;
 }
+interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  role: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+}
 interface Invite {
   id: string;
   code: string;
@@ -26,6 +35,7 @@ export function WorkspaceSettings(props: {
   currentUserId: string | null;
   members: Member[];
   invites: Invite[];
+  apiKeys: ApiKey[];
   roles: { role: string; description: string }[];
 }) {
   const router = useRouter();
@@ -33,6 +43,11 @@ export function WorkspaceSettings(props: {
   const [inviteRole, setInviteRole] = useState('editor');
   const [newCode, setNewCode] = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
+  const [keyName, setKeyName] = useState('');
+  const [keyRole, setKeyRole] = useState('runner');
+  const [keyDays, setKeyDays] = useState('365');
+  const [newKey, setNewKey] = useState<{ name: string; key: string } | null>(null);
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function call(url: string, method: string, body?: unknown) {
@@ -54,6 +69,30 @@ export function WorkspaceSettings(props: {
   async function createInvite() {
     const data = await call('/api/workspaces/invites', 'POST', { role: inviteRole });
     if (data && typeof data.code === 'string') setNewCode(data.code);
+  }
+
+  async function createKey(e: React.FormEvent) {
+    e.preventDefault();
+    const data = await call('/api/workspaces/api-keys', 'POST', {
+      name: keyName,
+      role: keyRole,
+      expires_in_days: keyDays === 'never' ? null : Number(keyDays),
+    });
+    if (data && typeof data.key === 'string') {
+      setNewKey({ name: keyName, key: data.key });
+      setCopied(false);
+      setKeyName('');
+    }
+  }
+
+  async function copyKey() {
+    if (!newKey) return;
+    try {
+      await navigator.clipboard.writeText(newKey.key);
+      setCopied(true);
+    } catch {
+      setError('Copy failed: select the key and copy it by hand');
+    }
   }
 
   async function createWorkspace(e: React.FormEvent) {
@@ -169,6 +208,87 @@ export function WorkspaceSettings(props: {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {props.canManage && (
+        <section className="rounded-lg border border-gray-800 p-4">
+          <h2 className="text-lg font-semibold">API keys</h2>
+          <p className="mt-1 text-sm text-gray-400">
+            For CI, scripts and AI agents (REST API and MCP). A key works only in this workspace, with the role you
+            give it. Send it as <code>Authorization: Bearer &lt;key&gt;</code>.
+          </p>
+          <form onSubmit={createKey} className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              aria-label="Key name"
+              required
+              maxLength={80}
+              value={keyName}
+              onChange={(e) => setKeyName(e.target.value)}
+              placeholder="e.g. GitHub Actions"
+              className="min-w-0 flex-1 rounded-md border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm text-gray-100"
+            />
+            <select aria-label="Key role" value={keyRole} onChange={(e) => setKeyRole(e.target.value)} className={SELECT}>
+              {props.roles.map((r) => (
+                <option key={r.role} value={r.role}>
+                  {r.role}
+                </option>
+              ))}
+            </select>
+            <select aria-label="Key expiry" value={keyDays} onChange={(e) => setKeyDays(e.target.value)} className={SELECT}>
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year</option>
+              <option value="never">No expiry</option>
+            </select>
+            <button type="submit" className={BUTTON}>
+              Create key
+            </button>
+          </form>
+          {newKey && (
+            <div className="mt-3 rounded-md border border-yellow-800 bg-yellow-900/30 p-3 text-sm" data-testid="new-api-key">
+              <p className="text-yellow-200">
+                Copy the key for <strong>{newKey.name}</strong> now. It is not shown again.
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <code className="min-w-0 flex-1 overflow-x-auto rounded bg-gray-900 px-2 py-1">{newKey.key}</code>
+                <button type="button" onClick={copyKey} className={BUTTON}>
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+          )}
+          <table className="mt-3 w-full text-sm">
+            <tbody>
+              {props.apiKeys.length === 0 && (
+                <tr>
+                  <td className="py-2 text-gray-400">No keys yet.</td>
+                </tr>
+              )}
+              {props.apiKeys.map((k) => (
+                <tr key={k.id} className="border-t border-gray-800" data-testid="api-key-row">
+                  <td className="py-2">
+                    <div className="font-medium">{k.name}</div>
+                    <div className="text-gray-400">
+                      <code>{k.prefix}…</code> as {k.role}
+                    </div>
+                  </td>
+                  <td className="py-2 text-gray-400">
+                    <div>Last used: {k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString() : 'never'}</div>
+                    <div>Expires: {k.expiresAt ? new Date(k.expiresAt).toLocaleDateString() : 'never'}</div>
+                  </td>
+                  <td className="py-2 text-right">
+                    <button
+                      onClick={() => call(`/api/workspaces/api-keys/${k.id}`, 'DELETE')}
+                      className="rounded-md px-2 py-1 text-sm text-red-400 hover:bg-red-900/30"
+                    >
+                      Revoke
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
       )}
 

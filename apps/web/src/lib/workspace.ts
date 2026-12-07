@@ -17,8 +17,10 @@ export interface WorkspaceAccess {
   role: WorkspaceRole;
   userId: string | null;
   mode: 'api_key' | 'session';
-  /** users.role = admin, or the API key: can open and manage every workspace. */
+  /** users.role = admin, or the server-wide API key: can open and manage every workspace. */
   isPlatformAdmin: boolean;
+  /** Set when the caller is a workspace API key. */
+  apiKeyId: string | null;
 }
 
 const PERMISSION_VERBS: Record<WorkspacePermission, string> = {
@@ -56,8 +58,16 @@ function matches(ws: { id: string; slug: string }, requested: string) {
 }
 
 /** Workspaces a user can open, with their role in each; platform admins get every workspace as admin. */
-export async function listAccessibleWorkspaces(identity: Pick<ApiAuthResult, 'mode' | 'userId' | 'role'>) {
-  const isPlatformAdmin = identity.mode === 'api_key' || identity.role === 'admin';
+export async function listAccessibleWorkspaces(identity: Pick<ApiAuthResult, 'mode' | 'userId' | 'role' | 'apiKey'>) {
+  if (identity.apiKey) {
+    const { workspaceId, role } = identity.apiKey;
+    const workspaces = await db
+      .select({ id: schema.workspaces.id, name: schema.workspaces.name, slug: schema.workspaces.slug })
+      .from(schema.workspaces)
+      .where(eq(schema.workspaces.id, workspaceId));
+    return { isPlatformAdmin: false, workspaces: workspaces.map((w) => ({ ...w, role })) };
+  }
+  const isPlatformAdmin = identity.role === 'admin';
   const memberships = identity.userId
     ? await db
         .select({
@@ -102,6 +112,7 @@ export async function resolveWorkspaceAccess(
     userId: identity.userId ?? null,
     mode: identity.mode,
     isPlatformAdmin,
+    apiKeyId: identity.apiKey?.id ?? null,
   };
 }
 
