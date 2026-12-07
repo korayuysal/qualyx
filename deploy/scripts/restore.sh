@@ -48,5 +48,5 @@ fi
 
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$encrypted" -out "$work/db.dump" \
   || { log "decryption failed: wrong BACKUP_PASSPHRASE or a damaged file"; exit 1; }
-pg_restore --clean --if-exists --no-owner --exit-on-error -d "$target" "$work/db.dump"
+pg_restore --clean --if-exists --exit-on-error -d "$target" "$work/db.dump"
 log "restored $source into $target"

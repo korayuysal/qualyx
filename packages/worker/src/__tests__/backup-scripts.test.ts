@@ -102,7 +102,7 @@ describe('backup.sh', () => {
 
     const restore = run('restore.sh', {}, [path.join(backups, file), 'qualyx_drill']);
     expect(restore.status).toBe(0);
-    expect(calls()).toContainEqual(expect.stringMatching(/^pg_restore --clean --if-exists --no-owner --exit-on-error -d qualyx_drill /));
+    expect(calls()).toContainEqual(expect.stringMatching(/^pg_restore --clean --if-exists --exit-on-error -d qualyx_drill /));
     expect(restored()).toBe(DUMP);
   });
 
