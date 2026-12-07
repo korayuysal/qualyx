@@ -78,6 +78,8 @@ function json(body: unknown, headers: Record<string, string> = IP) {
 describe('changes are logged with who, what and where', () => {
   beforeEach(async () => {
     await freshDatabase();
+    // These tests start several runs that no worker finishes; run limits are tested in run-limits.test.ts.
+    await state.db.update(schema.workspaces).set({ maxConcurrentRuns: 100 }).where(eq(schema.workspaces.id, WS));
   });
 
   it('scenarios: create, update (field names only), delete', async () => {

@@ -5,9 +5,11 @@ import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { audit, auditActorForTriggers } from '@/lib/audit';
 import { getBoss } from '@/lib/queue';
+import { guardRunLimits, runLimitResponse } from '@/lib/limits';
 import {
   HttpUrlSchema,
   HttpsUrlSchema,
+  RunLimitError,
   compileQaBriefToFlow,
   enqueueRunJob,
   parseNaturalSchedule,
@@ -191,75 +193,84 @@ export async function POST(request: Request) {
   const finalPaymentTestMode = data.payment_test_mode ?? false;
 
   // Atomic transaction for scenario + optional schedule + optional run record
-  const { scenario, createdSchedule, createdRun } = await db.transaction(async (tx) => {
-    await auditActorForTriggers(tx, access, request);
-    const [sc] = await tx
-      .insert(schema.scenarios)
-      .values({
-        workspaceId: access.workspace.id,
-        name: finalName,
-        description: data.description || compiled.summary,
-        prompt: compiled.prompt,
-        url: finalUrl,
-        severity: finalSeverity,
-        stepsJson: finalSteps,
-        validationsJson: finalValidations,
-        notificationChannelIds: channelIds,
-        notifyOn: finalNotifyOn,
-        testDataEnabled: finalTestData,
-        paymentTestMode: finalPaymentTestMode,
-        createdBy: access.userId ?? null,
-        updatedBy: access.userId ?? null,
-      })
-      .returning();
-    await audit(tx, access, request, {
-      action: 'scenario.create',
-      targetType: 'scenario',
-      targetId: sc.id,
-      metadata: { name: sc.name, via: 'qa_flow' },
-    });
-
-    let sched: typeof schema.schedules.$inferSelect | null = null;
-    if (scheduleCron && nextRunAt && data.enable_schedule !== false) {
-      const [insertedSched] = await tx
-        .insert(schema.schedules)
+  let created;
+  try {
+    created = await db.transaction(async (tx) => {
+      // Checked first, so a refused run_now saves nothing and the caller can simply retry.
+      if (data.run_now) await guardRunLimits(tx, access.workspace.id);
+      await auditActorForTriggers(tx, access, request);
+      const [sc] = await tx
+        .insert(schema.scenarios)
         .values({
           workspaceId: access.workspace.id,
-          scenarioId: sc.id,
-          cronExpression: scheduleCron,
-          humanSchedule: humanSchedule ?? scheduleCron,
+          name: finalName,
+          description: data.description || compiled.summary,
+          prompt: compiled.prompt,
+          url: finalUrl,
+          severity: finalSeverity,
+          stepsJson: finalSteps,
+          validationsJson: finalValidations,
           notificationChannelIds: channelIds,
-          enabled: true,
-          nextRunAt,
+          notifyOn: finalNotifyOn,
+          testDataEnabled: finalTestData,
+          paymentTestMode: finalPaymentTestMode,
           createdBy: access.userId ?? null,
+          updatedBy: access.userId ?? null,
         })
         .returning();
-      sched = insertedSched;
       await audit(tx, access, request, {
-        action: 'schedule.create',
-        targetType: 'schedule',
-        targetId: insertedSched.id,
-        metadata: { scenarioId: sc.id, cronExpression: scheduleCron, enabled: true, via: 'qa_flow' },
+        action: 'scenario.create',
+        targetType: 'scenario',
+        targetId: sc.id,
+        metadata: { name: sc.name, via: 'qa_flow' },
       });
-    }
 
-    let runRow: typeof schema.runs.$inferSelect | null = null;
-    if (data.run_now) {
-      const [insertedRun] = await tx
-        .insert(schema.runs)
-        .values({
-          workspaceId: access.workspace.id,
-          scenarioId: sc.id,
-          status: 'running',
-          triggeredBy: access.mode === 'api_key' ? 'api' : 'manual',
-          triggeredByUser: access.userId ?? null,
-        })
-        .returning();
-      runRow = insertedRun;
-    }
+      let sched: typeof schema.schedules.$inferSelect | null = null;
+      if (scheduleCron && nextRunAt && data.enable_schedule !== false) {
+        const [insertedSched] = await tx
+          .insert(schema.schedules)
+          .values({
+            workspaceId: access.workspace.id,
+            scenarioId: sc.id,
+            cronExpression: scheduleCron,
+            humanSchedule: humanSchedule ?? scheduleCron,
+            notificationChannelIds: channelIds,
+            enabled: true,
+            nextRunAt,
+            createdBy: access.userId ?? null,
+          })
+          .returning();
+        sched = insertedSched;
+        await audit(tx, access, request, {
+          action: 'schedule.create',
+          targetType: 'schedule',
+          targetId: insertedSched.id,
+          metadata: { scenarioId: sc.id, cronExpression: scheduleCron, enabled: true, via: 'qa_flow' },
+        });
+      }
 
-    return { scenario: sc, createdSchedule: sched, createdRun: runRow };
-  });
+      let runRow: typeof schema.runs.$inferSelect | null = null;
+      if (data.run_now) {
+        const [insertedRun] = await tx
+          .insert(schema.runs)
+          .values({
+            workspaceId: access.workspace.id,
+            scenarioId: sc.id,
+            status: 'running',
+            triggeredBy: access.mode === 'api_key' ? 'api' : 'manual',
+            triggeredByUser: access.userId ?? null,
+          })
+          .returning();
+        runRow = insertedRun;
+      }
+
+      return { scenario: sc, createdSchedule: sched, createdRun: runRow };
+    });
+  } catch (err) {
+    if (err instanceof RunLimitError) return runLimitResponse(err);
+    throw err;
+  }
+  const { scenario, createdSchedule, createdRun } = created;
 
   if (createdRun) {
     try {

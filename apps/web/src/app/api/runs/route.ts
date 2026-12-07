@@ -3,8 +3,9 @@ import { requireWorkspace } from '@/lib/workspace';
 import { db } from '@/lib/db';
 import { auditActorForTriggers } from '@/lib/audit';
 import { enqueueRun } from '@/lib/queue';
+import { guardRunLimits, runLimitResponse } from '@/lib/limits';
 import { isPlainObject, isValidUuid, parseJsonBody } from '@/lib/http';
-import { schema } from '@qualyx/core';
+import { RunLimitError, schema } from '@qualyx/core';
 import { and, eq } from 'drizzle-orm';
 
 export async function POST(request: Request) {
@@ -32,20 +33,27 @@ export async function POST(request: Request) {
   }
 
   // Create a run record
-  const run = await db.transaction(async (tx) => {
-    await auditActorForTriggers(tx, access, request);
-    const [row] = await tx
-      .insert(schema.runs)
-      .values({
-        workspaceId: access.workspace.id,
-        scenarioId,
-        status: 'running',
-        triggeredBy: 'manual',
-        triggeredByUser: access.userId,
-      })
-      .returning();
-    return row;
-  });
+  let run;
+  try {
+    run = await db.transaction(async (tx) => {
+      await guardRunLimits(tx, access.workspace.id);
+      await auditActorForTriggers(tx, access, request);
+      const [row] = await tx
+        .insert(schema.runs)
+        .values({
+          workspaceId: access.workspace.id,
+          scenarioId,
+          status: 'running',
+          triggeredBy: 'manual',
+          triggeredByUser: access.userId,
+        })
+        .returning();
+      return row;
+    });
+  } catch (err) {
+    if (err instanceof RunLimitError) return runLimitResponse(err);
+    throw err;
+  }
 
   // Enqueue a pg-boss job for the worker to pick up; enqueueRun marks the run failed if that fails.
   try {

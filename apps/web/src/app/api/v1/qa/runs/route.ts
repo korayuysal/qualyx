@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { db } from '@/lib/db';
 import { audit, auditActorForTriggers } from '@/lib/audit';
 import { enqueueRun } from '@/lib/queue';
+import { guardRunLimits, runLimitResponse } from '@/lib/limits';
 import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
-import { HttpUrlSchema, HttpsUrlSchema, compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
+import { HttpUrlSchema, HttpsUrlSchema, RunLimitError, compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
 
 const CreateQaRunSchema = z.object({
@@ -91,52 +92,60 @@ export async function POST(request: Request) {
     `After verifying the application UI at ${parsed.url}, check for console errors, broken layouts, ` +
     `and capture a full-page screenshot PNG.`;
 
-  const { scenario, run } = await db.transaction(async (tx) => {
-    await auditActorForTriggers(tx, access, request);
-    const [scenario] = await tx
-    .insert(schema.scenarios)
-    .values({
-      workspaceId: access.workspace.id,
-      name: scenarioName,
-      description: parsed.external_ref ? `Agentic QA run (${parsed.external_ref})` : compiled.summary,
-      url: parsed.url,
-      prompt: fullPrompt,
-      severity: compiled.severity,
-      stepsJson: compiled.steps,
-      validationsJson: validations,
-      notificationChannelIds: parsed.notification_channel_ids ?? [],
-      notifyOn: compiled.notifyOn,
-      createdBy: access.userId ?? null,
-      updatedBy: access.userId ?? null,
-    })
-    .returning();
-    await audit(tx, access, request, {
-      action: 'scenario.create',
-      targetType: 'scenario',
-      targetId: scenario.id,
-      metadata: { name: scenario.name, via: 'qa_run', externalRef: parsed.external_ref ?? null },
-    });
+  let created;
+  try {
+    created = await db.transaction(async (tx) => {
+      await guardRunLimits(tx, access.workspace.id);
+      await auditActorForTriggers(tx, access, request);
+      const [scenario] = await tx
+      .insert(schema.scenarios)
+      .values({
+        workspaceId: access.workspace.id,
+        name: scenarioName,
+        description: parsed.external_ref ? `Agentic QA run (${parsed.external_ref})` : compiled.summary,
+        url: parsed.url,
+        prompt: fullPrompt,
+        severity: compiled.severity,
+        stepsJson: compiled.steps,
+        validationsJson: validations,
+        notificationChannelIds: parsed.notification_channel_ids ?? [],
+        notifyOn: compiled.notifyOn,
+        createdBy: access.userId ?? null,
+        updatedBy: access.userId ?? null,
+      })
+      .returning();
+      await audit(tx, access, request, {
+        action: 'scenario.create',
+        targetType: 'scenario',
+        targetId: scenario.id,
+        metadata: { name: scenario.name, via: 'qa_run', externalRef: parsed.external_ref ?? null },
+      });
 
-    const [run] = await tx
-    .insert(schema.runs)
-    .values({
-      workspaceId: access.workspace.id,
-      scenarioId: scenario.id,
-      status: 'running',
-      environment: parsed.environment || 'preview',
-      triggeredBy: 'api',
-      triggeredByUser: access.userId ?? null,
-      resultJson: {
-        _meta: {
-          external_ref: parsed.external_ref || null,
-          callback_url: parsed.callback_url || null,
-          preview_url: parsed.url,
+      const [run] = await tx
+      .insert(schema.runs)
+      .values({
+        workspaceId: access.workspace.id,
+        scenarioId: scenario.id,
+        status: 'running',
+        environment: parsed.environment || 'preview',
+        triggeredBy: 'api',
+        triggeredByUser: access.userId ?? null,
+        resultJson: {
+          _meta: {
+            external_ref: parsed.external_ref || null,
+            callback_url: parsed.callback_url || null,
+            preview_url: parsed.url,
+          },
         },
-      },
-    })
-    .returning();
-    return { scenario, run };
-  });
+      })
+      .returning();
+      return { scenario, run };
+    });
+  } catch (err) {
+    if (err instanceof RunLimitError) return runLimitResponse(err);
+    throw err;
+  }
+  const { scenario, run } = created;
 
   try {
     await enqueueRun({
