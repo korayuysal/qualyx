@@ -1,0 +1,779 @@
+openapi: 3.1.0
+info:
+  title: Qualyx API
+  version: 1.0.0
+  summary: Browser QA tests from plain English.
+  description: |
+    Qualyx tests web apps the way a person would. You describe what to check in plain English; Qualyx opens a
+    real browser, walks through the flow, and reports what passed, what failed and why, with screenshots.
+
+    Use the API to check a preview deploy from CI, to let a coding agent verify its own work, or to set up
+    flows that run on a schedule and alert your team.
+
+    ## Quick start
+
+    Start a run against any URL. It returns at once with a `run_id`; the test runs in the background.
+
+    ```bash
+    curl https://qualyx.korayuysal.com/api/v1/qa/runs \
+      -H "Authorization: Bearer $QUALYX_API_KEY" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "url": "https://preview-123.example.com",
+        "task_description": "Sign up with a new email, confirm the welcome screen shows the user name",
+        "acceptance_criteria": ["Welcome screen shows the name", "No console errors"]
+      }'
+    ```
+
+    Then either poll `GET /api/v1/qa/runs/{run_id}` until `status` is no longer `running`, or pass a
+    `callback_url` and Qualyx will `POST` the result to you when the run ends (see **Webhooks**).
+
+    A run usually takes one to five minutes and is stopped after 60.
+
+    ## Authentication
+
+    Send the API key in the `Authorization` header as a bearer token, or in `X-API-Key`. The key is set by
+    whoever runs your Qualyx server (`QUALYX_API_KEY`) and acts with admin rights, so keep it in a secret
+    store and never in client-side code. Requests from a signed-in browser session work too, with that
+    user's role.
+
+    ## Workspaces
+
+    Everything belongs to a workspace. Pick one with the `X-Qualyx-Workspace` header, by id or slug.
+    Without the header, API-key requests use the oldest workspace. A header that names a workspace you
+    cannot open returns `404`; it never falls back to another one.
+
+    | Role | Can |
+    | --- | --- |
+    | `viewer` | Read flows, runs and reports |
+    | `runner` | Also start and cancel runs |
+    | `editor` | Also create and change flows and schedules |
+    | `admin` | Everything, plus integrations, members and invites |
+
+    ## Errors
+
+    Errors are JSON with a human-readable `error`, and the usual status codes: `400` for a bad request,
+    `401` without valid credentials, `403` when your role does not allow the action, `404` for something
+    that does not exist in your workspace, and `503` when the run queue is unavailable.
+
+    ```json
+    { "error": "notification_channel_ids must be channels of this workspace" }
+    ```
+
+    ## Webhooks
+
+    Pass `callback_url` (https only) when starting a run, and Qualyx sends the result there as a `POST`
+    when the run ends: passed, failed, cancelled or stopped. If you also pass `callback_secret`, each
+    delivery carries `X-Qualyx-Signature: sha256=<hex>`, an HMAC-SHA256 of the raw request body with
+    your secret. Check it before you trust the payload:
+
+    ```js
+    import crypto from 'node:crypto';
+
+    function isFromQualyx(rawBody, signatureHeader, secret) {
+      const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+      const a = Buffer.from(expected);
+      const b = Buffer.from(signatureHeader ?? '');
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+    ```
+
+    Deliveries are sent once. If you miss one, read the run with `GET /api/v1/qa/runs/{run_id}`.
+
+    ## MCP for AI agents
+
+    `POST /api/v1/mcp` is a Model Context Protocol server (JSON-RPC 2.0 over HTTP), so Claude, Cursor and
+    other agents can start and read QA runs as tools. It uses the same key and workspace header.
+
+    ```bash
+    claude mcp add --transport http qualyx https://qualyx.korayuysal.com/api/v1/mcp \
+      --header "Authorization: Bearer $QUALYX_API_KEY"
+    ```
+
+    Tools: `qualyx.run_qa_test`, `qualyx.create_qa_flow`, `qualyx.schedule_qa_flow`,
+    `qualyx.get_qa_report`, `qualyx.list_recent_runs`, `qualyx.list_integrations`,
+    `qualyx.send_run_report`.
+
+    For tests kept in your repository as `qualyx.yml`, use the `qualyx` CLI instead
+    (`npx qualyx agent install` adds a skill that teaches coding agents to use it).
+  contact:
+    name: Qualyx on GitHub
+    url: https://github.com/korayuysal/qualyx
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://qualyx.korayuysal.com
+    description: Production
+security:
+  - bearerAuth: []
+  - apiKeyHeader: []
+tags:
+  - name: Runs
+    description: Start a one-off QA run against a URL and read its results.
+  - name: Flows
+    description: Saved QA flows that can run on a schedule and notify your channels.
+  - name: MCP
+    description: The same features as tools for AI agents.
+
+paths:
+  /api/v1/qa/runs:
+    post:
+      tags: [Runs]
+      operationId: createRun
+      summary: Start a run
+      description: |
+        Starts a browser QA run against `url`. Returns `201` as soon as the run is queued. Needs the
+        `editor` role.
+
+        Qualyx turns `task_description` into steps. When you leave out `acceptance_criteria`, it derives
+        checks from the description.
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRunRequest'
+            examples:
+              signup:
+                summary: Check a sign-up flow on a preview deploy
+                value:
+                  name: Sign-up on preview
+                  url: https://preview-123.example.com
+                  task_description: Sign up with a new email and confirm the welcome screen shows the user name
+                  acceptance_criteria:
+                    - Welcome screen shows the name
+                    - No console errors
+                  callback_url: https://ci.example.com/hooks/qualyx
+                  callback_secret: whsec_change_me
+                  external_ref: PR-482
+      responses:
+        '201':
+          description: The run is queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunCreated'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: The run was saved but could not be queued; it is marked failed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, example: The run could not be queued }
+                  run_id: { type: string, format: uuid }
+    get:
+      tags: [Runs]
+      operationId: listRuns
+      summary: List recent runs
+      description: The 25 most recent runs in the workspace, newest first.
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: Recent runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: '#/components/schemas/RunSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/qa/runs/{run_id}:
+    get:
+      tags: [Runs]
+      operationId: getRun
+      summary: Get a run
+      description: |
+        Status, counts, findings per test and screenshot links. Poll this until `status` is not
+        `running`; every 10 to 15 seconds is plenty.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Run'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/qa/runs/{run_id}/screenshots/{file}:
+    get:
+      tags: [Runs]
+      operationId: getScreenshot
+      summary: Download a screenshot
+      description: An image the run captured. The links are in the run's `screenshots` list.
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: file
+          in: path
+          required: true
+          description: File name, ending in .png, .jpg, .jpeg or .webp.
+          schema: { type: string, example: failure-1.png }
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: The image.
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/qa/flows:
+    post:
+      tags: [Flows]
+      operationId: createFlow
+      summary: Create a flow
+      description: |
+        Saves a QA flow from a plain-English `brief`. The brief may name the URL, a schedule
+        ("weekdays at 9am") and channels to alert ("tell Slack on failure"); any field you send
+        overrides what Qualyx reads from the brief. Set `run_now` to also start a run. Needs the
+        `editor` role.
+
+        Preview what a brief turns into, without saving, with `POST /api/v1/qa/flows/compile`.
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFlowRequest'
+            examples:
+              nightly:
+                summary: Nightly checkout check that alerts Slack
+                value:
+                  brief: >-
+                    Every day at 6am open https://shop.example.com, add the first product to the cart and
+                    check out as a guest. The order confirmation must show an order number. Alert Slack on
+                    failure.
+                  test_data: true
+                  run_now: true
+      responses:
+        '201':
+          description: The flow is saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowCreated'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: The flow was saved, but its first run could not be queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    get:
+      tags: [Flows]
+      operationId: listFlows
+      summary: List flows
+      description: The 50 most recently changed flows, with their schedules.
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: Flows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [flows]
+                properties:
+                  flows:
+                    type: array
+                    items: { $ref: '#/components/schemas/Flow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/qa/flows/compile:
+    post:
+      tags: [Flows]
+      operationId: compileFlow
+      summary: Preview a flow
+      description: |
+        Shows what a brief turns into (steps, checks, schedule and channels) without saving anything.
+        Useful to show a person the plan before you create it.
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [brief]
+              properties:
+                brief:
+                  type: string
+                  minLength: 3
+                  example: Weekdays at 9am check that https://app.example.com/login works, alert Telegram on failure
+                url: { type: string, description: Overrides a URL in the brief. }
+                name: { type: string }
+      responses:
+        '200':
+          description: The compiled flow.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [flow, matchedChannelIds, unconfiguredChannelTypes, nextRuns]
+                properties:
+                  flow: { $ref: '#/components/schemas/CompiledFlow' }
+                  matchedChannelIds:
+                    type: array
+                    items: { type: string, format: uuid }
+                    description: Enabled channels of the workspace that would be notified.
+                  unconfiguredChannelTypes:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChannelType' }
+                    description: Channel types the brief mentions that the workspace has not set up.
+                  nextRuns:
+                    type: array
+                    items: { type: string, format: date-time }
+                    description: The next three times the schedule would run.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/mcp:
+    post:
+      tags: [MCP]
+      operationId: mcp
+      summary: MCP endpoint
+      description: |
+        JSON-RPC 2.0. Supports `initialize`, `tools/list` and `tools/call`. Each tool checks your role
+        the same way the REST endpoints do. Most MCP clients handle this for you; see **MCP for AI
+        agents** above.
+      parameters:
+        - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc, method]
+              properties:
+                jsonrpc: { type: string, const: '2.0' }
+                id: { oneOf: [{ type: string }, { type: integer }] }
+                method: { type: string, enum: [initialize, tools/list, tools/call] }
+                params: { type: object }
+            examples:
+              runTest:
+                summary: Call qualyx.run_qa_test
+                value:
+                  jsonrpc: '2.0'
+                  id: 1
+                  method: tools/call
+                  params:
+                    name: qualyx.run_qa_test
+                    arguments:
+                      url: https://preview-123.example.com
+                      task_description: Log in as the demo user and open Billing
+      responses:
+        '200':
+          description: A JSON-RPC response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jsonrpc: { type: string, const: '2.0' }
+                  id: {}
+                  result: {}
+                  error:
+                    type: object
+                    properties:
+                      code: { type: integer }
+                      message: { type: string }
+        '401':
+          description: No valid credentials (JSON-RPC error -32001).
+
+webhooks:
+  runFinished:
+    post:
+      summary: Run finished
+      description: |
+        Sent to the run's `callback_url` when it ends. Signed with `X-Qualyx-Signature` when the run
+        had a `callback_secret`.
+      parameters:
+        - name: X-Qualyx-Signature
+          in: header
+          required: false
+          schema: { type: string, example: sha256=5d41402abc4b2a76b9719d911017c592 }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunFinishedEvent'
+      responses:
+        '200':
+          description: Return any 2xx once you have the payload.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: '`Authorization: Bearer <QUALYX_API_KEY>`'
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  parameters:
+    Workspace:
+      name: X-Qualyx-Workspace
+      in: header
+      required: false
+      description: Workspace id or slug. Defaults to the oldest workspace.
+      schema: { type: string, example: qa-team }
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: The request is invalid.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or wrong API key.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Unauthorized }
+    Forbidden:
+      description: Your role cannot do this, or you are in no workspace.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Your role in this workspace (viewer) cannot start runs }
+    NotFound:
+      description: Not found in this workspace.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Run not found }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        detail: { type: string }
+
+    Severity:
+      type: string
+      enum: [critical, high, medium, low]
+
+    ChannelType:
+      type: string
+      enum: [slack, teams, telegram, email, sms, webhook]
+
+    NotifyOn:
+      type: string
+      enum: [failure, always, success]
+      description: When to notify the flow's channels.
+
+    RunStatus:
+      type: string
+      enum: [running, completed, failed, cancelled]
+      description: '`completed` means every test passed. `failed` means a test failed or the run broke.'
+
+    CreateRunRequest:
+      type: object
+      required: [url, task_description]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: The page to test, http or https.
+          example: https://preview-123.example.com
+        task_description:
+          type: string
+          minLength: 2
+          maxLength: 8000
+          description: What to test, in plain English, as you would tell a tester.
+        acceptance_criteria:
+          type: array
+          items: { type: string }
+          description: Checks that must hold. Derived from the description when left out.
+        name:
+          type: string
+          maxLength: 200
+          description: Short title. Derived from the description when left out.
+        callback_url:
+          type: string
+          format: uri
+          description: https URL that receives the result when the run ends.
+        callback_secret:
+          type: string
+          maxLength: 256
+          description: Signs webhook deliveries; see **Webhooks**.
+        external_ref:
+          type: string
+          maxLength: 200
+          description: Your own reference (ticket, PR), echoed in the webhook.
+          example: PR-482
+        environment:
+          type: string
+          maxLength: 64
+          default: preview
+        notification_channel_ids:
+          type: array
+          maxItems: 20
+          items: { type: string, format: uuid }
+          description: Workspace channels to notify about this run.
+
+    RunCreated:
+      type: object
+      required: [run_id, scenario_id, status, status_url, report_url]
+      properties:
+        run_id: { type: string, format: uuid }
+        scenario_id: { type: string, format: uuid }
+        status: { type: string, const: running }
+        status_url: { type: string, format: uri, description: Poll this for the result. }
+        report_url: { type: string, format: uri, description: The report page for people. }
+
+    RunSummary:
+      type: object
+      properties:
+        run_id: { type: string, format: uuid }
+        scenario_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        total_tests: { type: integer }
+        passed: { type: integer }
+        failed: { type: integer }
+        skipped: { type: integer }
+        duration_ms: { type: [integer, 'null'] }
+        triggered_by: { type: string, enum: [manual, schedule, api] }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+
+    Run:
+      type: object
+      properties:
+        run_id: { type: string, format: uuid }
+        scenario_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        total_tests: { type: integer }
+        passed: { type: integer }
+        failed: { type: integer }
+        skipped: { type: integer }
+        duration_ms: { type: [integer, 'null'] }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        report_url: { type: string, format: uri }
+        screenshots:
+          type: array
+          items: { type: string }
+          description: Paths of the screenshot endpoint, relative to the API host.
+          example: [/api/v1/qa/runs/0b6c.../screenshots/failure-1.png]
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/Finding' }
+        result:
+          type: object
+          description: The raw run record, including `error` when the run itself broke.
+
+    Finding:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        rule_id: { type: string }
+        rule_name: { type: string }
+        app_name: { type: string }
+        status: { type: string, enum: [passed, failed, skipped] }
+        severity: { $ref: '#/components/schemas/Severity' }
+        duration_ms: { type: integer }
+        error: { type: [string, 'null'], description: Why it failed, in plain English. }
+        screenshot: { type: [string, 'null'] }
+        steps:
+          type: array
+          description: Each step the browser took and how it went.
+          items: { type: object }
+        validations:
+          type: array
+          description: Each check and whether it held.
+          items: { type: object }
+
+    CreateFlowRequest:
+      type: object
+      required: [brief]
+      properties:
+        brief:
+          type: string
+          minLength: 3
+          description: The flow in plain English. May include the URL, a schedule and channels to alert.
+        name: { type: string }
+        url: { type: string, format: uri, description: Required here if the brief has no URL. }
+        description: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        steps:
+          type: array
+          items: { type: string }
+          description: Replaces the steps read from the brief.
+        validations:
+          type: array
+          items: { type: string }
+          description: Replaces the checks read from the brief.
+        schedule_text:
+          type: string
+          description: A schedule in words, such as "every 15 minutes" or "weekdays at 9am".
+        schedule_cron:
+          type: string
+          description: A 5-field cron expression. Wins over `schedule_text`.
+          example: 0 6 * * *
+        human_schedule: { type: string, description: Label shown for the schedule. }
+        enable_schedule:
+          type: boolean
+          description: Set to false to save the flow without the schedule found in the brief.
+        notification_channel_ids:
+          type: array
+          maxItems: 20
+          items: { type: string, format: uuid }
+          description: |
+            Channels to notify. When left out: channels of the types the brief mentions, else the
+            workspace's default channels.
+        notify_on: { $ref: '#/components/schemas/NotifyOn' }
+        test_data:
+          type: boolean
+          description: |
+            Give the browser fake customer and traveller details for forms. Suggested from the brief
+            (checkout, booking, sign-up) when left out.
+        payment_test_mode:
+          type: boolean
+          default: false
+          description: |
+            Only when the site's payment provider is in test mode: lets the browser pay with public test
+            cards. Otherwise it stops before the final pay button.
+        run_now: { type: boolean, default: false, description: Also start a run now. }
+        callback_url: { type: string, format: uri, description: https URL for the result of the run started by `run_now`. }
+        callback_secret: { type: string, maxLength: 256 }
+        external_ref: { type: string, maxLength: 200 }
+
+    FlowCreated:
+      type: object
+      properties:
+        scenario_id: { type: string, format: uuid }
+        schedule_id: { type: [string, 'null'], format: uuid }
+        run_id: { type: [string, 'null'], format: uuid }
+        scenario_url: { type: string }
+        report_url: { type: [string, 'null'] }
+        flow:
+          type: object
+          properties:
+            name: { type: string }
+            url: { type: string }
+            severity: { $ref: '#/components/schemas/Severity' }
+            steps: { type: array, items: { type: string } }
+            validations: { type: array, items: { type: string } }
+            notification_channel_ids: { type: array, items: { type: string, format: uuid } }
+            notify_on: { $ref: '#/components/schemas/NotifyOn' }
+            test_data: { type: boolean }
+            payment_test_mode: { type: boolean }
+            schedule:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/components/schemas/ScheduleSummary'
+
+    ScheduleSummary:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        cron_expression: { type: string }
+        human_schedule: { type: string }
+        next_run_at: { type: [string, 'null'], format: date-time }
+
+    Flow:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        url: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        steps: { type: array, items: { type: string } }
+        validations: { type: array, items: { type: string } }
+        notification_channel_ids: { type: array, items: { type: string, format: uuid } }
+        notify_on: { $ref: '#/components/schemas/NotifyOn' }
+        test_data: { type: boolean }
+        payment_test_mode: { type: boolean }
+        schedules:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/ScheduleSummary'
+              - type: object
+                properties:
+                  enabled: { type: boolean }
+                  last_run_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CompiledFlow:
+      type: object
+      properties:
+        name: { type: string }
+        url: { type: [string, 'null'] }
+        severity: { $ref: '#/components/schemas/Severity' }
+        steps: { type: array, items: { type: string } }
+        validations: { type: array, items: { type: string } }
+        schedule:
+          type: [object, 'null']
+          properties:
+            cronExpression: { type: string }
+            humanLabel: { type: string }
+        notificationChannels:
+          type: array
+          items: { $ref: '#/components/schemas/ChannelType' }
+        notifyOn: { $ref: '#/components/schemas/NotifyOn' }
+        testDataEnabled: { type: boolean }
+        prompt: { type: string, description: The instructions the browser agent will get. }
+        summary: { type: string }
+
+    RunFinishedEvent:
+      type: object
+      required: [run_id, scenario_id, status]
+      properties:
+        run_id: { type: string, format: uuid }
+        scenario_id: { type: string, format: uuid }
+        external_ref: { type: [string, 'null'] }
+        status: { type: string, enum: [completed, failed, cancelled] }
+        passed: { type: integer }
+        failed: { type: integer }
+        skipped: { type: integer }
+        total_tests: { type: integer }
+        duration_ms: { type: [integer, 'null'] }
+        error: { type: string, description: Present when the run itself broke or was stopped. }
+        report_url: { type: [string, 'null'] }
+        screenshots: { type: array, items: { type: string, format: uri } }
+        findings:
+          type: array
+          items:
+            type: object
+            properties:
+              rule_name: { type: string }
+              status: { type: string, enum: [passed, failed, skipped] }
+              severity: { $ref: '#/components/schemas/Severity' }
+              error: { type: [string, 'null'] }
+              steps: { type: array, items: { type: object } }
+              validations: { type: array, items: { type: object } }
