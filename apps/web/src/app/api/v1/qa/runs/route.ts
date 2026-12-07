@@ -4,7 +4,8 @@ import { db } from '@/lib/db';
 import { audit, auditActorForTriggers } from '@/lib/audit';
 import { enqueueRun } from '@/lib/queue';
 import { guardRunLimits, runLimitResponse } from '@/lib/limits';
-import { foreignChannelIds, requireWorkspace } from '@/lib/workspace';
+import { previousRun, readIdempotencyKey } from '@/lib/idempotency';
+import { foreignChannelIds, isUniqueViolation, requireWorkspace } from '@/lib/workspace';
 import { getAppBaseUrl, parseJsonBody } from '@/lib/http';
 import { HttpUrlSchema, HttpsUrlSchema, RunLimitError, compileQaBriefToFlow, deriveScenarioName, schema } from '@qualyx/core';
 import { desc, eq } from 'drizzle-orm';
@@ -66,6 +67,15 @@ export async function POST(request: Request) {
       { error: 'Invalid QA run request', detail: err instanceof Error ? err.message : String(err) },
       { status: 400 },
     );
+  }
+
+  // A retried request (CI, a flaky network) with the same key gets the first run back, not a second paid run.
+  const idem = readIdempotencyKey(request, bodyRes.data);
+  if (idem instanceof NextResponse) return idem;
+  if (idem) {
+    const earlier = await previousRun(access.workspace.id, idem);
+    if (earlier instanceof NextResponse) return earlier;
+    if (earlier) return replay(earlier.runId);
   }
 
   const channelIds = parsed.notification_channel_ids ?? [];
@@ -139,10 +149,21 @@ export async function POST(request: Request) {
         },
       })
       .returning();
+      if (idem) {
+        await tx
+          .insert(schema.idempotencyKeys)
+          .values({ workspaceId: access.workspace.id, key: idem.key, requestHash: idem.requestHash, runId: run.id });
+      }
       return { scenario, run };
     });
   } catch (err) {
     if (err instanceof RunLimitError) return runLimitResponse(err);
+    // The same key sent twice at once: the other request made the run.
+    if (idem && isUniqueViolation(err)) {
+      const earlier = await previousRun(access.workspace.id, idem);
+      if (earlier instanceof NextResponse) return earlier;
+      if (earlier) return replay(earlier.runId);
+    }
     throw err;
   }
   const { scenario, run } = created;
@@ -171,5 +192,25 @@ export async function POST(request: Request) {
       report_url: `${baseUrl}/runs/${run.id}`,
     },
     { status: 201 },
+  );
+}
+
+/** The answer to a repeated request: the run the first request made, as it is now. */
+async function replay(runId: string) {
+  const [run] = await db
+    .select({ id: schema.runs.id, scenarioId: schema.runs.scenarioId, status: schema.runs.status })
+    .from(schema.runs)
+    .where(eq(schema.runs.id, runId))
+    .limit(1);
+  const baseUrl = getAppBaseUrl();
+  return NextResponse.json(
+    {
+      run_id: run.id,
+      scenario_id: run.scenarioId,
+      status: run.status,
+      status_url: `${baseUrl}/api/v1/qa/runs/${run.id}`,
+      report_url: `${baseUrl}/runs/${run.id}`,
+    },
+    { status: 200, headers: { 'Idempotent-Replayed': 'true' } },
   );
 }

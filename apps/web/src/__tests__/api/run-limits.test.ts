@@ -104,3 +104,44 @@ describe('workspace run limits on every way to start a run', () => {
     expect(await count(schema.scenarios)).toBe(0);
   });
 });
+
+describe('GET and PATCH /api/workspaces/limits', () => {
+  const limitsRoute = () => import('@/app/api/workspaces/limits/route');
+
+  beforeEach(async () => {
+    await freshDatabase();
+  });
+
+  it('shows limits and usage to members of the workspace', async () => {
+    await signInAs('member', { [WS]: 'viewer' });
+    await state.db.insert(schema.runs).values({ workspaceId: WS, status: 'running', costUsd: 0.25 });
+    const res = await (await limitsRoute()).GET(request('/x'));
+    expect(await res.json()).toEqual({
+      limits: { max_runs_per_day: 50, max_concurrent_runs: 2, monthly_budget_usd: 20 },
+      usage: { runs_last_24h: 1, running_now: 1, spent_this_month_usd: 0.25 },
+    });
+  });
+
+  it('lets only platform admins change them, logs it, and null resets to the default', async () => {
+    const { PATCH } = await limitsRoute();
+    await signInAs('member', { [WS]: 'admin' });
+    expect((await PATCH(request('/x', { method: 'PATCH', body: { max_runs_per_day: 500 } }))).status).toBe(403);
+
+    await signInAs('admin');
+    const res = await PATCH(request('/x', { method: 'PATCH', body: { max_runs_per_day: 10, monthly_budget_usd: 7.5 } }));
+    expect((await res.json()).limits).toEqual({ max_runs_per_day: 10, max_concurrent_runs: 2, monthly_budget_usd: 7.5 });
+    const [event] = await state.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.action, 'workspace.limits_update'));
+    expect(event.metadata).toEqual({ maxRunsPerDay: 10, monthlyBudgetUsd: 7.5 });
+
+    const reset = await PATCH(request('/x', { method: 'PATCH', body: { max_runs_per_day: null } }));
+    expect((await reset.json()).limits.max_runs_per_day).toBe(50);
+  });
+
+  it('rejects bad values', async () => {
+    const { PATCH } = await limitsRoute();
+    await signInAs('admin');
+    for (const body of [{}, { max_runs_per_day: -1 }, { max_concurrent_runs: 1.5 }, { monthly_budget_usd: 'lots' }]) {
+      expect((await PATCH(request('/x', { method: 'PATCH', body }))).status).toBe(400);
+    }
+  });
+});

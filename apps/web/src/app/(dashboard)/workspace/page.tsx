@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, isNull, or } from 'drizzle-orm';
-import { ROLE_DESCRIPTIONS, WORKSPACE_ROLES, roleAllows, schema } from '@qualyx/core';
+import { ROLE_DESCRIPTIONS, WORKSPACE_ROLES, roleAllows, schema, workspaceRunLimits, workspaceRunUsage } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { requirePageWorkspace } from '@/lib/workspace';
 import { WorkspaceSettings } from './workspace-settings';
@@ -52,6 +52,9 @@ export default async function WorkspacePage() {
         .orderBy(desc(schema.apiKeys.createdAt))
     : [];
 
+  const limits = await workspaceRunLimits(db, ws);
+  const usage = await workspaceRunUsage(db, ws, new Date());
+
   return (
     <div className="max-w-3xl space-y-6">
       <div>
@@ -73,6 +76,8 @@ export default async function WorkspacePage() {
           lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
           expiresAt: k.expiresAt?.toISOString() ?? null,
         }))}
+        limits={limits}
+        usage={{ runsLastDay: usage.runsLastDay, runningNow: usage.runningNow, spentThisMonthUsd: usage.spentThisMonthUsd }}
         roles={WORKSPACE_ROLES.map((r) => ({ role: r, description: ROLE_DESCRIPTIONS[r] }))}
       />
     </div>
