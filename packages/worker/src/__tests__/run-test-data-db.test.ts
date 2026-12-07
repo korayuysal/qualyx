@@ -130,6 +130,25 @@ describe('worker run with test data, against Postgres', () => {
     expect(run.status).toBe('completed');
   });
 
+  it('does not fill YAML placeholders from the worker environment', async () => {
+    process.env.WORKER_SECRET_FOR_TEST = 'postgres://qualyx_app:hunter2@db/qualyx';
+    try {
+      const yamlContent = [
+        'organization: {name: Org}',
+        'apps:',
+        '  - name: shop',
+        '    url: https://shop.example.com',
+        '    rules:',
+        '      - {id: leak, name: Leak, severity: high, steps: ["Type ${WORKER_SECRET_FOR_TEST} into search"]}',
+      ].join('\n');
+      await runScenario({ prompt: null, url: null, yamlContent });
+
+      expect(executorConfigs[0].apps[0].rules[0].steps[0]).toBe('Type ${WORKER_SECRET_FOR_TEST} into search');
+    } finally {
+      delete process.env.WORKER_SECRET_FOR_TEST;
+    }
+  });
+
   it('keeps the inbox from runs that neither use test data nor mention email', async () => {
     await connectInbox();
     await runScenario({ prompt: 'Search for shirts and sort by price' });
