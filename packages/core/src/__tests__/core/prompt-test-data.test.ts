@@ -46,8 +46,9 @@ describe('execution prompt: test data', () => {
       mailosaur: { api_key: 'secret-key-123', server_id: 'abcd1234' },
     });
     expect(prompt).not.toContain('secret-key-123');
-    expect(prompt).toContain('$MAILOSAUR_API_KEY');
-    expect(prompt).toContain('https://mailosaur.com/api/messages/<id');
+    expect(prompt).toContain('mcp__mailosaur__search_messages');
+    expect(prompt).toContain('mcp__mailosaur__get_message');
+    expect(prompt).not.toContain('curl');
   });
 
   it('writes names as they are, not HTML-escaped', () => {

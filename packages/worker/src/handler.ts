@@ -569,6 +569,8 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
 
   const executor = new Executor(config, {
     signal,
+    screenshotDir: runScreenshotDir,
+    blockPrivateNetwork: true,
     callbacks: {
       onTestStart(app, rule) {
         console.log(`[job:${runId}] Test starting: ${app.name} / ${rule.name}`);

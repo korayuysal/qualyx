@@ -246,12 +246,55 @@ describe('Executor', () => {
 
       const [prompt, options] = vi.mocked(runClaude).mock.calls[0];
       expect(prompt).not.toContain(apiKey);
-      expect(prompt).toContain('MAILOSAUR_API_KEY');
+      expect(prompt).toContain('mcp__mailosaur__search_messages');
       expect(options?.env).toEqual({ MAILOSAUR_API_KEY: apiKey, MAILOSAUR_SERVER_ID: 'abcd1234' });
       const stored = JSON.stringify(result.results[0]);
       expect(stored).not.toContain(apiKey);
       expect(stored).not.toContain(basic);
       expect(result.results[0].error).toBe('leaked [redacted]');
     });
+  });
+
+  describe('cost', () => {
+    const ok = (costUsd?: number) => ({ status: 'passed' as const, steps: [], validations: [], ...(costUsd !== undefined ? { costUsd } : {}) });
+
+    it('sums cost over retries for a test and over tests for the run', async () => {
+      vi.mocked(runClaude)
+        .mockResolvedValueOnce({ status: 'failed', steps: [], validations: [], error: 'Timeout waiting for page', costUsd: 0.1 })
+        .mockResolvedValueOnce(ok(0.2))
+        .mockResolvedValueOnce(ok(0.05))
+        .mockResolvedValueOnce(ok());
+
+      const result = await new Executor(mockConfig, { retries: 1 }).run();
+
+      expect(result.results.map((r) => r.costUsd)).toEqual([0.3, 0.05, undefined]);
+      expect(result.costUsd).toBe(0.35);
+    });
+
+    it('counts app setup in the run cost', async () => {
+      vi.mocked(runClaude).mockResolvedValueOnce(ok(0.5)).mockResolvedValueOnce(ok(0.25));
+      const config: QualyxConfig = {
+        organization: { name: 'Org' },
+        apps: [{ ...mockApp, setup: ['Accept cookies'], rules: [mockApp.rules[0]] }],
+      };
+
+      const result = await new Executor(config, { retries: 0 }).run();
+
+      expect(result.results[0].costUsd).toBe(0.25);
+      expect(result.costUsd).toBe(0.75);
+    });
+
+    it('reports no cost when Claude reported none', async () => {
+      const result = await new Executor(mockConfig, { retries: 0 }).run();
+      expect(result.costUsd).toBeUndefined();
+      expect(result.results.every((r) => r.costUsd === undefined)).toBe(true);
+    });
+  });
+
+  it('passes the screenshot folder and private-network blocking to Claude', async () => {
+    await new Executor(mockConfig, { retries: 0, screenshotDir: '/shots/run-1', blockPrivateNetwork: true }).run();
+
+    const options = vi.mocked(runClaude).mock.calls[0][1];
+    expect(options).toMatchObject({ screenshotDir: '/shots/run-1', blockPrivateNetwork: true });
   });
 });
