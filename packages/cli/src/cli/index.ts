@@ -5,6 +5,7 @@ import { runList } from './commands/list.js';
 import { runRun } from './commands/run.js';
 import { runScheduleList, runScheduleCron, runScheduleGithub } from './commands/schedule.js';
 import { registerFeatureVerifyCommand } from './commands/feature-verify.js';
+import { runAgentInstall, runAgentHook } from './commands/agent.js';
 
 const VERSION = '0.3.0';
 
@@ -126,6 +127,28 @@ export function createCli(): Command {
         config: options.config,
         output: options.output,
       });
+    });
+
+  // Agent command
+  const agentCmd = program
+    .command('agent')
+    .description('Set up coding agents (Claude Code, Codex, Cursor...) to use Qualyx');
+
+  agentCmd
+    .command('install')
+    .description('Add the qualyx skill to .agents/skills and .claude/skills')
+    .option('-d, --dir <path>', 'Project directory', '.')
+    .option('--hook', 'Also add a Claude Code hook that validates qualyx.yml after each edit')
+    .option('-f, --force', 'Overwrite existing skill files')
+    .action(async (options) => {
+      await runAgentInstall({ dir: options.dir, hook: options.hook, force: options.force });
+    });
+
+  agentCmd
+    .command('hook', { hidden: true })
+    .description('Claude Code PostToolUse hook: validate an edited qualyx config file')
+    .action(async () => {
+      await runAgentHook();
     });
 
   // Report command (view last report)

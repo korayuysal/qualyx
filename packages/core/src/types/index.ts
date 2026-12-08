@@ -293,6 +293,8 @@ export interface TestResult {
   retryCount: number;
   metrics?: PerformanceMetrics; // Aggregated performance metrics for the test
   testData?: TestDataSet; // The generated data the agent was given, to reproduce a failure
+  /** What Claude Code reported spending, all attempts together. Absent if it reported nothing. */
+  costUsd?: number;
 }
 
 export interface RunResult {
@@ -306,6 +308,8 @@ export interface RunResult {
   skipped: number;
   results: TestResult[];
   environment: string;
+  /** Claude Code spend for the whole run: every test and app setup. Absent if nothing was reported. */
+  costUsd?: number;
 }
 
 // ============================================================
@@ -321,6 +325,10 @@ export interface ClaudeRunnerOptions {
   signal?: AbortSignal;
   /** Extra environment for the Claude process, e.g. secrets that must not appear in the prompt. */
   env?: Record<string, string>;
+  /** Copy the browser's screenshots here; without it, the reported screenshot comes back as base64. */
+  screenshotDir?: string;
+  /** Keep the browser off localhost, private networks and cloud metadata (the hosted worker). */
+  blockPrivateNetwork?: boolean;
 }
 
 export interface ClaudeResponse {
@@ -329,6 +337,8 @@ export interface ClaudeResponse {
   validations: ValidationResult[];
   error?: string;
   screenshot?: string;
+  /** `total_cost_usd` from `claude --output-format json`. */
+  costUsd?: number;
 }
 
 // ============================================================

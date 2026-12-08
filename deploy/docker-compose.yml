@@ -59,16 +59,29 @@ services:
     cpus: "0.25"
 
   # Runs the test jobs: Playwright browsers driven by the Claude CLI. Capped so it cannot starve the other apps.
+  # The agent browses untrusted pages (see SECURITY.md): only the variables the worker reads, no env_file,
+  # no Linux capabilities, a read-only image with scratch space in memory.
   worker:
     build: {context: .., dockerfile: deploy/Dockerfile.worker}
     restart: unless-stopped
     depends_on: {db: {condition: service_healthy}}
-    env_file: .env
-    environment: *app
+    environment:
+      DATABASE_URL: postgres://qualyx_app:${QUALYX_APP_DB_PASSWORD}@db:5432/qualyx
+      AUTH_SECRET: ${AUTH_SECRET}  # decrypts stored integrations
+      QUALYX_ENCRYPTION_KEY: ${QUALYX_ENCRYPTION_KEY:-}  # used instead of AUTH_SECRET when set
+      APP_URL: https://${DOMAIN}
+      QUALYX_SCREENSHOTS_DIR: /var/lib/qualyx/screenshots
+      HEARTBEAT_URL: ${HEARTBEAT_URL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}  # the only variable Claude gets from here
     volumes:
-      # Claude credentials: deploy/claude-home/.claude on the server (see README).
-      - ./claude-home:/home/pwuser:ro
       - qualyx_screenshots:/var/lib/qualyx/screenshots
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777  # Claude's work dirs, Chromium's profile
+      - /home/pwuser:size=256m,uid=1001,gid=1001,mode=700  # Claude Code's ~/.claude, Chromium caches
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
     mem_limit: 3g
     memswap_limit: 3g
     cpus: "2.0"

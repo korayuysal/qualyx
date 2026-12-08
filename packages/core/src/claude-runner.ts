@@ -1,4 +1,9 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import type {
   ClaudeRunnerOptions,
   ClaudeResponse,
@@ -26,12 +31,174 @@ const DEFAULT_OPTIONS: ClaudeRunnerOptions = {
 };
 
 /**
- * Parse JSON response from Claude output.
+ * The only variables of our environment the Claude process gets (compared upper-cased, plus LC_*).
+ * The agent browses untrusted pages, so database URLs, auth secrets and tokens must never reach it.
+ */
+export const CLAUDE_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
+  // OS basics (USER: macOS keychain, where `claude login` keeps its credentials)
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TZ', 'TMPDIR', 'TMP', 'TEMP',
+  'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR',
+  'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+  // Claude Code
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'CLAUDE_CONFIG_DIR',
+  'DISABLE_AUTOUPDATER', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+  // Corporate proxies and CAs
+  'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS',
+  // Where the Playwright browsers are installed
+  'PLAYWRIGHT_BROWSERS_PATH',
+]);
+
+/** Build the Claude process environment: the allowlist, then the caller's explicit extras. */
+export function buildClaudeEnv(
+  extraEnv: Record<string, string> = {},
+  parentEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(parentEnv)) {
+    const upper = name.toUpperCase();
+    if (value !== undefined && (CLAUDE_ENV_ALLOWLIST.has(upper) || upper.startsWith('LC_'))) {
+      env[name] = value;
+    }
+  }
+  return { ...env, ...extraEnv, NO_COLOR: '1' };
+}
+
+/** Playwright MCP tools the agent may use (@playwright/mcp 0.0.86). Not file upload/drop or run-code. */
+export const BROWSER_TOOLS = [
+  'browser_navigate',
+  'browser_navigate_back',
+  'browser_snapshot',
+  'browser_find',
+  'browser_click',
+  'browser_type',
+  'browser_fill_form',
+  'browser_press_key',
+  'browser_select_option',
+  'browser_hover',
+  'browser_drag',
+  'browser_handle_dialog',
+  'browser_wait_for',
+  'browser_take_screenshot',
+  'browser_tabs',
+  'browser_resize',
+  'browser_emulate_media',
+  'browser_close',
+  'browser_console_messages',
+  'browser_network_requests',
+  'browser_network_request',
+  'browser_evaluate', // runs in the page, not in Node: needed for performance metrics
+].map((tool) => `mcp__playwright__${tool}`);
+
+export const MAILOSAUR_TOOLS = ['mcp__mailosaur__search_messages', 'mcp__mailosaur__get_message'];
+
+/** Denied even if a future CLI version brings them back: shell, files, web access outside the browser, sub-agents. */
+export const DISALLOWED_TOOLS = [
+  'Bash',
+  'PowerShell',
+  'Read',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'NotebookEdit',
+  'Glob',
+  'Grep',
+  'WebFetch',
+  'WebSearch',
+  'Task',
+  'Agent',
+  'Skill',
+  'mcp__playwright__browser_run_code_unsafe',
+  'mcp__playwright__browser_file_upload',
+  'mcp__playwright__browser_drop',
+];
+
+/**
+ * Hosts the hosted worker's browser must not reach: loopback, private ranges, link-local (cloud metadata)
+ * and the compose services. Playwright globs, matched on host:port. Defence in depth only: DNS names
+ * that resolve to these addresses and redirects get through, so the host firewall is the real boundary.
+ */
+export const PRIVATE_NETWORK_BLOCKLIST = [
+  'localhost', 'localhost:*', '127.*', '0.0.0.0', '0.0.0.0:*',
+  '10.*', '192.168.*', ...Array.from({ length: 16 }, (_, i) => `172.${16 + i}.*`), '169.254.*', '100.100.100.200',
+  '[::1]', '[::1]:*', '[::]', '[::]:*', '[fc*', '[fd*', '[fe80:*', '[::ffff:*',
+  'metadata.google.internal', 'metadata.google.internal:*', 'host.docker.internal', 'host.docker.internal:*',
+  'db', 'db:*', 'web', 'web:*', 'worker', 'worker:*', 'qualyx-web', 'qualyx-web:*',
+];
+
+export interface McpServerConfig {
+  command: string;
+  args: string[];
+}
+
+export interface McpConfig {
+  mcpServers: Record<string, McpServerConfig>;
+}
+
+const require = createRequire(import.meta.url);
+
+/** Run the pinned @playwright/mcp from our own dependencies: nothing is downloaded at run time. */
+function playwrightMcpCli(): string {
+  return path.join(path.dirname(require.resolve('@playwright/mcp/package.json')), 'cli.js');
+}
+
+export function buildMcpConfig(opts: {
+  outputDir: string;
+  headless: boolean;
+  blockPrivateNetwork?: boolean;
+  mailosaur?: boolean;
+}): McpConfig {
+  const playwrightArgs = [
+    playwrightMcpCli(),
+    '--browser', 'chromium',
+    '--isolated',
+    '--no-webmcp',
+    '--output-dir', opts.outputDir,
+    '--file-paths', 'absolute',
+  ];
+  if (opts.headless) playwrightArgs.push('--headless');
+  if (opts.blockPrivateNetwork) {
+    playwrightArgs.push('--blocked-origins', PRIVATE_NETWORK_BLOCKLIST.join(';'), '--block-service-workers');
+  }
+  const config: McpConfig = {
+    mcpServers: { playwright: { command: process.execPath, args: playwrightArgs } },
+  };
+  if (opts.mailosaur) {
+    // Started by Claude Code with its environment, so it gets MAILOSAUR_API_KEY; the agent does not.
+    config.mcpServers.mailosaur = {
+      command: process.execPath,
+      args: [fileURLToPath(new URL('./mailosaur-mcp.js', import.meta.url))],
+    };
+  }
+  return config;
+}
+
+/** Claude Code CLI arguments: browser tools only, everything else denied, no permission prompts. */
+export function buildClaudeArgs(mcpConfig: McpConfig): string[] {
+  const allowed = [...BROWSER_TOOLS, ...(mcpConfig.mcpServers.mailosaur ? MAILOSAUR_TOOLS : [])];
+  return [
+    '--print',
+    '--output-format', 'json',
+    '--mcp-config', JSON.stringify(mcpConfig),
+    '--strict-mcp-config',
+    '--tools', '', // no built-in tools at all
+    '--allowedTools', allowed.join(','),
+    '--disallowedTools', DISALLOWED_TOOLS.join(','),
+    '--permission-mode', 'dontAsk', // allowed tools run, anything else is denied without asking
+    '--no-session-persistence',
+  ];
+}
+
+/**
+ * Parse the test answer from Claude's text.
  * Claude may output additional text before/after the JSON, so we need to extract it.
  */
-function parseClaudeResponse(output: string): ClaudeResponse {
-  // Try to find JSON in the output
-  const jsonMatch = output.match(/\{[\s\S]*"status"[\s\S]*\}/);
+export function parseClaudeResponse(output: string): ClaudeResponse {
+  // From the first "{" to the last "}", if "status" is in between. indexOf, not a regex: the text comes from the
+  // agent, which reads untrusted pages, and a backtracking regex could take very long on a crafted answer.
+  const start = output.indexOf('{');
+  const end = output.lastIndexOf('}');
+  const candidate = start >= 0 && end > start ? output.slice(start, end + 1) : '';
+  const jsonMatch = candidate.includes('"status"') ? [candidate] : null;
 
   if (!jsonMatch) {
     // If no valid JSON found, treat it as a failure
@@ -66,15 +233,88 @@ function parseClaudeResponse(output: string): ClaudeResponse {
   }
 }
 
+/** Parse `claude --output-format json` output: the answer is in `result`, the cost in `total_cost_usd`. */
+export function parseClaudeOutput(stdout: string): ClaudeResponse {
+  let envelope: Record<string, unknown>;
+  try {
+    envelope = JSON.parse(stdout.trim());
+  } catch {
+    return parseClaudeResponse(stdout);
+  }
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope) || envelope.type !== 'result') {
+    return parseClaudeResponse(stdout);
+  }
+
+  const result = typeof envelope.result === 'string' ? envelope.result : '';
+  const response: ClaudeResponse = envelope.is_error
+    ? {
+        status: 'failed',
+        steps: [],
+        validations: [],
+        error: `Claude Code failed: ${result.slice(0, 500) || String(envelope.subtype ?? 'unknown error')}`,
+      }
+    : parseClaudeResponse(result);
+  const cost = envelope.total_cost_usd;
+  return typeof cost === 'number' && Number.isFinite(cost) ? { ...response, costUsd: cost } : response;
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
+
+function listImages(dir: string): string[] {
+  return fs
+    .readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => IMAGE_FILE.test(f))
+    .map((f) => path.join(dir, f))
+    .filter((f) => fs.statSync(f).isFile());
+}
+
+/** Copy without overwriting: parallel tests of a run share the folder and may pick the same names. */
+function copyToUniqueName(file: string, dir: string): string {
+  const ext = path.extname(file);
+  const base = path.basename(file, ext);
+  for (let n = 1; ; n++) {
+    const dest = path.join(dir, n === 1 ? `${base}${ext}` : `${base}-${n}${ext}`);
+    try {
+      fs.copyFileSync(file, dest, fs.constants.COPYFILE_EXCL);
+      return dest;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+}
+
 /**
- * Build the Claude Code CLI command arguments.
+ * The browser saves screenshots in the run's work dir, which is deleted afterwards. Copy them to
+ * `screenshotDir` (the worker's run folder) and point `screenshot` at the copy; without one, inline
+ * the reported screenshot as base64, as the HTML report expects.
  */
-function buildClaudeArgs(): string[] {
-  return [
-    '--print',  // Non-interactive mode
-    '--output-format', 'text',  // Use text format (we'll parse JSON from output)
-    '--dangerously-skip-permissions',  // Skip permission prompts for automation
-  ];
+export function collectScreenshots(
+  response: ClaudeResponse,
+  workDir: string,
+  screenshotDir?: string,
+): ClaudeResponse {
+  const realWorkDir = fs.realpathSync(workDir);
+  const copies = new Map<string, string>();
+  if (screenshotDir) {
+    fs.mkdirSync(screenshotDir, { recursive: true });
+    for (const file of listImages(realWorkDir)) copies.set(file, copyToUniqueName(file, screenshotDir));
+  }
+
+  const reported = response.screenshot?.trim();
+  if (!reported || reported.length > 1024 || !IMAGE_FILE.test(reported)) return response;
+  let source: string;
+  try {
+    source = fs.realpathSync(path.resolve(realWorkDir, reported));
+  } catch {
+    return response;
+  }
+  const rel = path.relative(realWorkDir, source);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return response;
+
+  if (screenshotDir) {
+    return { ...response, screenshot: copies.get(source) ?? response.screenshot };
+  }
+  return { ...response, screenshot: fs.readFileSync(source).toString('base64') };
 }
 
 /**
@@ -96,10 +336,24 @@ export async function runClaude(
     };
   }
 
-  const args = buildClaudeArgs();
   opts.signal?.throwIfAborted();
-  const output = await executeClaudeProcess(args, prompt, opts.timeout, opts.signal, opts.env);
-  return parseClaudeResponse(output);
+  const extraEnv = opts.env ?? {};
+  // Claude's working dir and the browser's only writable folder (screenshots, snapshots).
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qualyx-claude-'));
+  try {
+    const args = buildClaudeArgs(
+      buildMcpConfig({
+        outputDir: workDir,
+        headless: opts.headless,
+        blockPrivateNetwork: opts.blockPrivateNetwork,
+        mailosaur: Boolean(extraEnv.MAILOSAUR_API_KEY && extraEnv.MAILOSAUR_SERVER_ID),
+      }),
+    );
+    const output = await executeClaudeProcess(args, prompt, opts.timeout, workDir, opts.signal, extraEnv);
+    return collectScreenshots(parseClaudeOutput(output), workDir, opts.screenshotDir);
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -110,6 +364,7 @@ async function executeClaudeProcess(
   args: string[],
   prompt: string,
   timeout: number,
+  cwd: string,
   signal?: AbortSignal,
   extraEnv: Record<string, string> = {},
 ): Promise<string> {
@@ -119,13 +374,9 @@ async function executeClaudeProcess(
     let isResolved = false;
 
     const claude = spawn('claude', args, {
+      cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        ...extraEnv,
-        // Ensure Claude uses the right settings
-        NO_COLOR: '1', // Disable color output for easier parsing
-      },
+      env: buildClaudeEnv(extraEnv),
     });
 
     const timeoutId = setTimeout(() => {
