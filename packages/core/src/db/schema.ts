@@ -93,7 +93,8 @@ export const inviteCodes = pgTable('invite_codes', {
   check('invite_codes_role_check', sql`${table.role} IN ('admin', 'editor', 'runner', 'viewer')`),
 ]);
 
-// Workspace API keys: the key is shown once; only its SHA-256 is stored (keys are random, so no slow hash is needed).
+// Workspace API keys: the key is shown once; only its HMAC-SHA-512 with a server key is stored (keys are random,
+// so no slow hash is needed).
 export const apiKeys = pgTable('api_keys', {
   id: uuid('id').primaryKey().defaultRandom(),
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),

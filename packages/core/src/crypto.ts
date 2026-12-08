@@ -28,6 +28,14 @@ function deriveV1Key(secret?: string): Buffer {
   return crypto.createHash('sha256').update(getRawSecretMaterial(secret)).digest();
 }
 
+/**
+ * Key for HMAC-SHA-512 of workspace API keys, from the same server secret as integrations but its own HKDF context.
+ * Rotating that secret invalidates every API key.
+ */
+export function deriveApiKeyHmacKey(secret?: string): Buffer {
+  return Buffer.from(crypto.hkdfSync('sha512', getRawSecretMaterial(secret), 'qualyx-api-keys-v1', 'hmac-sha512', 64));
+}
+
 function deriveV2Key(secret?: string): Buffer {
   const material = getRawSecretMaterial(secret);
   return Buffer.from(

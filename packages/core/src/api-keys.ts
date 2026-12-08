@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { deriveApiKeyHmacKey } from './crypto.js';
 
 /** Every workspace API key starts with this, so leaked keys are easy to find (secret scanners, logs). */
 export const API_KEY_PREFIX = 'qx_';
@@ -12,8 +13,12 @@ export interface NewApiKey {
   hash: string;
 }
 
-export function hashApiKey(key: string): string {
-  return crypto.createHash('sha256').update(key).digest('hex');
+/**
+ * HMAC-SHA-512 with a server-side key: a copy of the database alone cannot be used to check guessed keys, and
+ * SHA-512 keeps a 256-bit margin even against quantum search.
+ */
+export function hashApiKey(key: string, secret?: string): string {
+  return crypto.createHmac('sha512', deriveApiKeyHmacKey(secret)).update(key).digest('hex');
 }
 
 export function generateApiKey(): NewApiKey {
