@@ -224,7 +224,7 @@ export function IntegrationsClient({
       mcpServers: {
         qualyx: {
           url: `${appUrl}/api/v1/mcp`,
-          headers: { Authorization: 'Bearer <QUALYX_API_KEY>' },
+          headers: { Authorization: 'Bearer <your workspace API key>' },
         },
       },
     },
@@ -233,7 +233,7 @@ export function IntegrationsClient({
   );
 
   const flowCurlSnippet = `curl -X POST ${appUrl}/api/v1/qa/flows \\
-  -H "Authorization: Bearer <QUALYX_API_KEY>" \\
+  -H "Authorization: Bearer <your workspace API key>" \\
   -H "Content-Type: application/json" \\
   -d '{
     "brief": "Test https://myapp.com every weekday at 9am: sign in, verify dashboard loads with zero console errors, and alert Slack and Telegram if it fails",

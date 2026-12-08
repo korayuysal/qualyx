@@ -139,3 +139,5 @@ export {
 // Audit log
 export { AUDIT_RETENTION_DAYS, recordAudit, setAuditActor, changedFields, pruneAuditEvents } from './audit.js';
 export type { AuditActor, AuditActorType, AuditEntry } from './audit.js';
+export { API_KEY_PREFIX, generateApiKey, hashApiKey, looksLikeApiKey } from './api-keys.js';
+export type { NewApiKey } from './api-keys.js';

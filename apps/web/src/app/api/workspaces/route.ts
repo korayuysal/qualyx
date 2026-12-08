@@ -20,7 +20,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const identity = await verifyApiOrSession(request);
   if (!identity.authorized) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (identity.mode !== 'api_key' && identity.role !== 'admin') {
+  // Platform admins only: a signed-in admin or the server-wide key, never a workspace key.
+  if (identity.role !== 'admin') {
     return NextResponse.json({ error: 'Only platform admins can create workspaces' }, { status: 403 });
   }
 

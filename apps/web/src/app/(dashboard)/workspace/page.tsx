@@ -36,6 +36,22 @@ export default async function WorkspacePage() {
         .orderBy(desc(schema.inviteCodes.createdAt))
     : [];
 
+  const apiKeys = canManage
+    ? await db
+        .select({
+          id: schema.apiKeys.id,
+          name: schema.apiKeys.name,
+          prefix: schema.apiKeys.prefix,
+          role: schema.apiKeys.role,
+          createdAt: schema.apiKeys.createdAt,
+          lastUsedAt: schema.apiKeys.lastUsedAt,
+          expiresAt: schema.apiKeys.expiresAt,
+        })
+        .from(schema.apiKeys)
+        .where(and(eq(schema.apiKeys.workspaceId, ws), isNull(schema.apiKeys.revokedAt)))
+        .orderBy(desc(schema.apiKeys.createdAt))
+    : [];
+
   return (
     <div className="max-w-3xl space-y-6">
       <div>
@@ -51,6 +67,12 @@ export default async function WorkspacePage() {
         currentUserId={access.userId}
         members={members}
         invites={invites.map((i) => ({ ...i, expiresAt: i.expiresAt?.toISOString() ?? null }))}
+        apiKeys={apiKeys.map((k) => ({
+          ...k,
+          createdAt: k.createdAt.toISOString(),
+          lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
+          expiresAt: k.expiresAt?.toISOString() ?? null,
+        }))}
         roles={WORKSPACE_ROLES.map((r) => ({ role: r, description: ROLE_DESCRIPTIONS[r] }))}
       />
     </div>

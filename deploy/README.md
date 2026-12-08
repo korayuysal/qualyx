@@ -36,9 +36,11 @@ is generated into `deploy/.env` on the first deploy that needs it: copy it to 1P
   `docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec db psql -U qualyx -c "insert into invite_codes (code, workspace_id, role) values ('<code>', '00000000-0000-4000-8000-000000000001', 'admin')"`
   then, after they sign up: `... psql -U qualyx -c "update users set role = 'admin' where email = '<email>'"`.
   Everyone else gets invite codes from the Workspace page.
-- Workspaces: everything belongs to one workspace; roles per workspace are admin, editor, runner, viewer. API
-  clients (the API key, MCP) pick one with the `X-Qualyx-Workspace` header (id or slug); without it they use the
-  oldest workspace.
+- Workspaces: everything belongs to one workspace; roles per workspace are admin, editor, runner, viewer.
+- API keys: workspace admins create them on the Workspace page (API keys section). Each key works only in its
+  workspace, with the role it was given; only its HMAC-SHA-512 (keyed with the server secret) is stored and it is shown once. Revoke a leaked key there:
+  it stops at once. The server-wide `QUALYX_API_KEY` still works as a platform-admin key (it can pick any workspace
+  with the `X-Qualyx-Workspace` header); once clients use workspace keys, remove it from `deploy/.env`.
 
 - Audit log (Audit log page, workspace admins; `GET /api/audit`, `?format=csv` to export): every change, run,
   sign-up, sign-in and failed sign-in to an existing account, with who, when and the client IP (the right-most

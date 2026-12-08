@@ -152,7 +152,7 @@ export async function POST(request: Request) {
     const status = gate.response.status;
     const message =
       status === 401
-        ? 'Unauthorized: Bearer QUALYX_API_KEY required'
+        ? 'Unauthorized: send a workspace API key as Bearer token'
         : ((await gate.response.json()) as { error: string }).error;
     return NextResponse.json(
       { jsonrpc: '2.0', id: null, error: { code: status === 401 ? -32001 : -32003, message } },

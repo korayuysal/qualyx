@@ -93,6 +93,25 @@ export const inviteCodes = pgTable('invite_codes', {
   check('invite_codes_role_check', sql`${table.role} IN ('admin', 'editor', 'runner', 'viewer')`),
 ]);
 
+// Workspace API keys: the key is shown once; only its HMAC-SHA-512 with a server key is stored (keys are random,
+// so no slow hash is needed).
+export const apiKeys = pgTable('api_keys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  prefix: text('prefix').notNull(), // first characters of the key, to tell keys apart
+  keyHash: text('key_hash').notNull().unique(),
+  role: text('role', { enum: ['admin', 'editor', 'runner', 'viewer'] }).notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+}, (table) => [
+  index('idx_api_keys_workspace_id').on(table.workspaceId),
+  check('api_keys_role_check', sql`${table.role} IN ('admin', 'editor', 'runner', 'viewer')`),
+]);
+
 // ============================================================
 // Scenarios
 // ============================================================

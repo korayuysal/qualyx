@@ -33,6 +33,8 @@ export async function audit(
   await recordAudit(exec, actorOf(access, request), {
     ...entry,
     workspaceId: entry.workspaceId === undefined ? access.workspace.id : entry.workspaceId,
+    // Which key acted, so a leaked key's actions can be traced.
+    metadata: access.apiKeyId ? { ...entry.metadata, apiKeyId: access.apiKeyId } : entry.metadata,
   });
 }
 
