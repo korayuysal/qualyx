@@ -22,6 +22,12 @@ export interface CompiledQaFlow {
   summary: string;
 }
 
+/**
+ * Time for one test of a flow made in the app. An agent walking a real site through several pages needs minutes;
+ * the CLI default (30 s) failed every such run. Retries included, it stays inside the 60-minute run limit.
+ */
+export const FLOW_TEST_TIMEOUT_MS = 15 * 60 * 1000;
+
 const TEST_DATA_HINT =
   /\b(check ?out|purchase|buy(ing)?|add(s|ed)? to (the )?(cart|basket)|place (an |the )?order|book(ing)? (a|an|the|\d+)|reserv(e|ation)|travell?ers?|passengers?|payment|sign ?up|register (a|an|new|for)|registration)\b/i;
 
@@ -521,7 +527,7 @@ export function configFromFlow(input: {
   const validations = input.validations && input.validations.length > 0 ? input.validations : undefined;
 
   return QualyxConfigSchema.parse({
-    organization: { name: input.name },
+    organization: { name: input.name, defaults: { timeout: FLOW_TEST_TIMEOUT_MS } },
     apps: [
       {
         name: input.name,
