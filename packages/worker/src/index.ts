@@ -3,6 +3,9 @@ import { handleRunScenario, reportStoppedRun } from './handler.js';
 import { ensureScheduleTick, handleScheduleTick } from './schedules.js';
 import { checkStuckRuns, ensureRunQueue } from './watchdog.js';
 import { ensureAuditRetention, handleAuditRetention, JOB_AUDIT_RETENTION } from './audit-retention.js';
+import { isWorkerHealthy, startHeartbeat } from './heartbeat.js';
+import { sql } from 'drizzle-orm';
+import { getDb } from '@qualyx/core';
 
 async function main() {
   const boss = createBoss();
@@ -13,6 +16,7 @@ async function main() {
 
   await boss.start();
   console.log('Qualyx worker started, listening for jobs...');
+  let lastTickAt = Date.now();
 
   await ensureRunQueue(boss);
   await boss.work(JOB_RUN_SCENARIO, { batchSize: 1 }, handleRunScenario);
@@ -21,6 +25,7 @@ async function main() {
     JOB_SCHEDULE_TICK,
     { batchSize: 1 },
     async (jobs) => {
+      lastTickAt = Date.now();
       // A schedule error must not stop the watchdog, or the other way round.
       const [ticked, checked] = await Promise.allSettled([
         handleScheduleTick(boss, jobs),
@@ -37,9 +42,19 @@ async function main() {
   await ensureAuditRetention(boss);
   await boss.work<object>(JOB_AUDIT_RETENTION, { batchSize: 1 }, () => handleAuditRetention());
 
+  let stopHeartbeat = () => {};
+  if (process.env.HEARTBEAT_URL) {
+    stopHeartbeat = startHeartbeat({
+      url: process.env.HEARTBEAT_URL,
+      isHealthy: () => isWorkerHealthy(() => getDb().execute(sql`select 1`), lastTickAt),
+    });
+    console.log('Heartbeat on: pinging HEARTBEAT_URL every minute while healthy.');
+  }
+
   // Graceful shutdown
   const shutdown = async () => {
     console.log('Shutting down worker...');
+    stopHeartbeat();
     await boss.stop({ graceful: true, timeout: 30000 });
     process.exit(0);
   };

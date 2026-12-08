@@ -683,7 +683,7 @@ export function IntegrationsClient({
                   value={String(formConfig.url || '')}
                   onChange={(e) => setField('url', e.target.value)}
                   className="mt-1 block w-full rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100"
-                  placeholder="https://workspace.korayuysal.com/api/v1/webhooks/qualyx"
+                  placeholder="https://hooks.example.com/qualyx"
                 />
               </div>
               <div>

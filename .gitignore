@@ -60,3 +60,7 @@ examples/blue-style/
 # Playwright E2E output
 test-results/
 playwright-report/
+
+# Copied in by packages/cli prepack (npm page)
+packages/cli/README.md
+packages/cli/LICENSE

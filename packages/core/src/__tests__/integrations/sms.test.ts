@@ -48,11 +48,11 @@ describe('SmsNotifier', () => {
       on_success: false,
     };
     const notifier = new SmsNotifier(cfg);
-    const body = notifier.buildText(failedRun, 'Login Flow', 'https://qualyx.korayuysal.com/runs/run-sms-001');
+    const body = notifier.buildText(failedRun, 'Login Flow', 'https://app.qualyx.dev/runs/run-sms-001');
 
     expect(body).toContain('[Qualyx] FAILED: Login Flow (2/3 passed, 1s)');
     expect(body).toContain('Err: Login button timed out after 30s');
-    expect(body).toContain('https://qualyx.korayuysal.com/runs/run-sms-001');
+    expect(body).toContain('https://app.qualyx.dev/runs/run-sms-001');
   });
 
   it('sends Twilio form-urlencoded messages with Basic auth to all recipients', async () => {
@@ -72,7 +72,7 @@ describe('SmsNotifier', () => {
       on_success: false,
     };
     const notifier = new SmsNotifier(cfg);
-    await notifier.send(failedRun, 'Login Flow', 'https://qualyx.korayuysal.com/runs/run-sms-001');
+    await notifier.send(failedRun, 'Login Flow', 'https://app.qualyx.dev/runs/run-sms-001');
 
     expect(fetch).toHaveBeenCalledTimes(2);
     const [url, init] = vi.mocked(fetch).mock.calls[0];
