@@ -39,6 +39,9 @@ COPY --from=build --chown=pwuser:pwuser /app/packages/worker ./packages/worker
 # is in /ms-playwright now (a no-op when the base image already has that revision): nothing downloads at run time.
 RUN node node_modules/@playwright/mcp/cli.js install-browser chromium
 
+# The shared screenshots volume: Docker gives a new volume this folder's owner, so both apps (uid 1001) can write.
+RUN mkdir -p /var/lib/qualyx/screenshots && chown 1001:1001 /var/lib/qualyx/screenshots
+
 # Claude authenticates with ANTHROPIC_API_KEY from the environment (docker-compose.yml).
 USER pwuser
 
