@@ -161,7 +161,7 @@ const SYMPTOMS: Record<string, (base: string) => Promise<boolean>> = {
   },
   async 'console-error'(base) {
     const html = await text(`${base}index.html`);
-    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const inline = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)].map((m) => m[1]);
     return inline.some((code) => {
       try {
         runInNewContext(code, { window: {} });

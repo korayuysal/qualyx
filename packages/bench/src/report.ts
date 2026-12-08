@@ -11,7 +11,8 @@ export function formatDuration(ms: number): string {
   return `${s}s`;
 }
 
-const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+/** Text for one Markdown table cell: backslashes and pipes escaped, on one line. */
+export const markdownCell = (text: string) => text.replace(/[\\|]/g, '\\$&').replace(/\s+/g, ' ').trim();
 const clip = (text: string, max = 200) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** Short summary lines, shared by the Markdown report and the console. */
@@ -59,7 +60,7 @@ export function renderMarkdown(report: BenchReport): string {
       const said = c?.runs.find((run) => run.verdict === wrongVerdict)?.error ?? '';
       lines.push(
         `| ${s.caseId} | ${s.bugs.join(', ') || 'none'} | ${s.expected} | ${s.wrong} of ${s.passes + s.fails} | ` +
-          `${cell(clip(said))} |`,
+          `${markdownCell(clip(said))} |`,
       );
     }
     lines.push('');
