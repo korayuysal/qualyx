@@ -12,15 +12,21 @@ import { schema, encryptSecret, generateTestData, DEFAULT_WORKSPACE_ID, type Qua
 // A real Postgres for the worker, and an Executor stand-in so no Claude process runs.
 let testDb: ReturnType<typeof drizzle<typeof schema>>;
 const executorConfigs: QualyxConfig[] = [];
+const executorOptions: Array<{ screenshotDir?: string; blockPrivateNetwork?: boolean }> = [];
 
 vi.mock('@qualyx/core', async (importOriginal) => {
   const core = await importOriginal<typeof import('@qualyx/core')>();
   class FakeExecutor {
     constructor(
       private config: QualyxConfig,
-      private options: { callbacks?: { onTestComplete?: (r: TestResult) => Promise<void> } },
+      private options: {
+        callbacks?: { onTestComplete?: (r: TestResult) => Promise<void> };
+        screenshotDir?: string;
+        blockPrivateNetwork?: boolean;
+      },
     ) {
       executorConfigs.push(config);
+      executorOptions.push(options);
     }
     async run() {
       const app = this.config.apps[0];
@@ -43,7 +49,7 @@ vi.mock('@qualyx/core', async (importOriginal) => {
       await this.options.callbacks?.onTestComplete?.(result);
       return {
         runId: 'r', startedAt: now, completedAt: now, duration: 1,
-        totalTests: 1, passed: 1, failed: 0, skipped: 0, results: [result], environment: 'test',
+        totalTests: 1, passed: 1, failed: 0, skipped: 0, results: [result], environment: 'test', costUsd: 0.42,
       };
     }
   }
@@ -94,6 +100,16 @@ describe('worker run with test data, against Postgres', () => {
   beforeEach(async () => {
     testDb = await freshDatabase();
     executorConfigs.length = 0;
+    executorOptions.length = 0;
+  });
+
+  it('keeps the browser off private networks, saves screenshots in the run folder and stores the cost', async () => {
+    const runId = await runScenario({});
+
+    expect(executorOptions[0].blockPrivateNetwork).toBe(true);
+    expect(executorOptions[0].screenshotDir).toBe(path.join(process.env.QUALYX_SCREENSHOTS_DIR as string, runId));
+    const [run] = await testDb.select().from(schema.runs).where(eq(schema.runs.id, runId));
+    expect((run.resultJson as { costUsd?: number }).costUsd).toBe(0.42);
   });
 
   it('passes the switches to the run and stores the generated data with the result', async () => {
@@ -112,6 +128,25 @@ describe('worker run with test data, against Postgres', () => {
     ]);
     const [run] = await testDb.select().from(schema.runs).where(eq(schema.runs.id, runId));
     expect(run.status).toBe('completed');
+  });
+
+  it('does not fill YAML placeholders from the worker environment', async () => {
+    process.env.WORKER_SECRET_FOR_TEST = 'postgres://qualyx_app:hunter2@db/qualyx';
+    try {
+      const yamlContent = [
+        'organization: {name: Org}',
+        'apps:',
+        '  - name: shop',
+        '    url: https://shop.example.com',
+        '    rules:',
+        '      - {id: leak, name: Leak, severity: high, steps: ["Type ${WORKER_SECRET_FOR_TEST} into search"]}',
+      ].join('\n');
+      await runScenario({ prompt: null, url: null, yamlContent });
+
+      expect(executorConfigs[0].apps[0].rules[0].steps[0]).toBe('Type ${WORKER_SECRET_FOR_TEST} into search');
+    } finally {
+      delete process.env.WORKER_SECRET_FOR_TEST;
+    }
   });
 
   it('keeps the inbox from runs that neither use test data nor mention email', async () => {

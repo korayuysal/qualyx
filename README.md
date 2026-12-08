@@ -8,6 +8,8 @@
 
 Write tests in plain English. No selectors, no fragile locators, no maintenance headaches. Qualyx uses Claude AI to intelligently navigate and test your web applications.
 
+Documentation: [docs.qualyx.dev](https://docs.qualyx.dev) ([guide](https://docs.qualyx.dev/guide/), [agent skills](https://docs.qualyx.dev/agents/), [API & MCP reference](https://docs.qualyx.dev/api/)).
+
 ```yaml
 rules:
   - id: checkout-flow
@@ -38,8 +40,12 @@ npm install -g qualyx
 ```
 
 **Requirements:**
-- Node.js 18+
-- Claude Code CLI (`npm install -g @anthropic-ai/claude-code`)
+- Node.js 20+
+- Claude Code CLI (`npm install -g @anthropic-ai/claude-code`), signed in (`claude login`) or with `ANTHROPIC_API_KEY` set
+- Chromium for Playwright (`npx playwright install chromium`)
+
+Claude gets only browser tools (the Playwright MCP server that comes with Qualyx): no shell, no file access, and
+none of your environment variables except the few it needs (PATH, HOME, locale, `ANTHROPIC_API_KEY`, proxy settings).
 
 ## Quick Start
 
@@ -298,6 +304,20 @@ qualyx schedule github            # Generate GitHub Actions workflow
 qualyx schedule github --output .github/workflows/qualyx.yml
 ```
 
+### `qualyx agent install`
+
+Let coding agents (Claude Code, Codex, Cursor and others that read `.agents/skills`) write and run Qualyx tests.
+Adds a `qualyx` skill to `.agents/skills/` and `.claude/skills/`.
+
+```bash
+qualyx agent install              # Add the skill
+qualyx agent install --hook       # Also validate qualyx.yml after each Claude Code edit
+qualyx agent install --force      # Overwrite skill files you have changed
+```
+
+The hook goes in `.claude/settings.json`. When the agent edits a Qualyx config, the hook validates it and sends
+any errors back to the agent. It runs no tests.
+
 ## Integrations
 
 ### Slack Notifications
@@ -473,6 +493,7 @@ jobs:
       - name: Install dependencies
         run: |
           npm install -g qualyx @anthropic-ai/claude-code
+          npx playwright install --with-deps chromium
 
       - name: Run QA tests
         env:

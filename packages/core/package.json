@@ -13,10 +13,12 @@
   },
   "scripts": {
     "build": "tsc",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@faker-js/faker": "^10.6.0",
+    "@playwright/mcp": "0.0.86",
     "better-sqlite3": "^13.2.0",
     "chalk": "^5.4.1",
     "drizzle-orm": "^0.45.2",
@@ -38,6 +40,20 @@
   },
   "files": [
     "dist",
+    "!dist/__tests__",
     "templates"
-  ]
+  ],
+  "license": "MIT",
+  "author": "Koray Uysal",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/korayuysal/qualyx.git",
+    "directory": "packages/core"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

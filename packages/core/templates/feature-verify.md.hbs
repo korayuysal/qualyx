@@ -80,7 +80,7 @@ Navigate to the target URL and verify the following:
 ## Important Guidelines
 
 1. **Navigate first:** Go to the target URL and wait for the page to fully load.
-2. **Take screenshots:** Capture screenshots to document your verification findings.
+2. **Take screenshots:** Capture screenshots with `browser_take_screenshot` to document your findings. You have only the browser tools: no shell and no file access.
 3. **Be thorough:** Check each criterion individually and document your findings.
 4. **Note discrepancies:** If something doesn't match, describe the difference clearly.
 5. **Check interactivity:** If the feature has interactive elements, test them.
@@ -100,7 +100,7 @@ After completing the verification, respond with a JSON object in the following f
     }
   ],
   "summary": "Overall summary of the verification results",
-  "screenshot": "base64 encoded screenshot of the verified feature"
+  "screenshot": "file path returned by browser_take_screenshot for the verified feature"
 }
 ```
 

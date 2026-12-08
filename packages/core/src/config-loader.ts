@@ -4,7 +4,7 @@ import { parse as parseYaml } from 'yaml';
 import { ZodError } from 'zod';
 import { QualyxConfigSchema, type QualyxConfig } from './types/index.js';
 
-const DEFAULT_CONFIG_FILES = ['qualyx.yml', 'qualyx.yaml', '.qualyx.yml', '.qualyx.yaml'];
+export const DEFAULT_CONFIG_FILES = ['qualyx.yml', 'qualyx.yaml', '.qualyx.yml', '.qualyx.yaml'];
 
 export class ConfigLoadError extends Error {
   constructor(
@@ -21,9 +21,9 @@ export class ConfigLoadError extends Error {
  * Substitute environment variables in a string.
  * Supports ${VAR_NAME} syntax.
  */
-function substituteEnvVars(value: string): string {
+function substituteEnvVars(value: string, env: NodeJS.ProcessEnv): string {
   return value.replace(/\$\{([^}]+)\}/g, (match, varName) => {
-    const envValue = process.env[varName];
+    const envValue = env[varName];
     if (envValue === undefined) {
       // Return the original placeholder if env var is not set
       // This allows for optional env vars and better error messages later
@@ -36,19 +36,19 @@ function substituteEnvVars(value: string): string {
 /**
  * Recursively substitute environment variables in an object.
  */
-function substituteEnvVarsInObject(obj: unknown): unknown {
+function substituteEnvVarsInObject(obj: unknown, env: NodeJS.ProcessEnv = process.env): unknown {
   if (typeof obj === 'string') {
-    return substituteEnvVars(obj);
+    return substituteEnvVars(obj, env);
   }
 
   if (Array.isArray(obj)) {
-    return obj.map(substituteEnvVarsInObject);
+    return obj.map((item) => substituteEnvVarsInObject(item, env));
   }
 
   if (obj !== null && typeof obj === 'object') {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(obj)) {
-      result[key] = substituteEnvVarsInObject(value);
+      result[key] = substituteEnvVarsInObject(value, env);
     }
     return result;
   }
@@ -184,11 +184,12 @@ export interface LoadConfigResult {
 
 /**
  * Parse and validate a YAML string as Qualyx configuration.
- * Used by the worker to process scenarios stored in the database.
+ * Used by the worker to process scenarios stored in the database. `${VAR}` placeholders are filled from
+ * `env`: the worker passes none, since a scenario author could otherwise read its secrets into a prompt.
  */
-export function parseConfigFromYaml(yamlString: string): LoadConfigResult {
+export function parseConfigFromYaml(yamlString: string, env: NodeJS.ProcessEnv = process.env): LoadConfigResult {
   const rawConfig = parseYaml(yamlString);
-  const configWithEnvVars = substituteEnvVarsInObject(rawConfig);
+  const configWithEnvVars = substituteEnvVarsInObject(rawConfig, env);
   const config = validateConfig(configWithEnvVars, '<scenario-yaml>');
   validateUniqueAppNames(config);
   validateUniqueRuleIds(config);

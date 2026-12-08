@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schedules · Qualyx Guide</title>
+<meta name="description" content="Run Qualyx tests on a schedule with cron or a generated GitHub Actions workflow, or on every deploy.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/" aria-current="page">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Guide">
+    <h2>Guide</h2>
+    <ul><li><a href="./">Install and first test</a></li><li><a href="configuration.html">qualyx.yml reference</a></li><li><a href="cli.html">CLI commands</a></li><li><a href="reports.html">Reports and history</a></li><li><a href="schedules.html" aria-current="page">Schedules</a><ul><li><a href="#schedule-field">The schedule field</a></li><li><a href="#cron">crontab</a></li><li><a href="#github">GitHub Actions</a></li><li><a href="#ci">Run on every deploy</a></li><li><a href="#app">Schedules in the app</a></li></ul></li><li><a href="notifications.html">Notifications and integrations</a></li><li><a href="self-hosting.html">Self-hosting</a></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>Schedules</h1>
+<p class="lead">The CLI does not run in the background itself. Give rules a <code>schedule</code>, then let
+<code>qualyx schedule</code> write the crontab lines or GitHub Actions workflow that run them.</p>
+
+<h2 id="schedule-field">The schedule field</h2>
+<p>A rule's <code>schedule</code> is a standard five-field cron expression: minute, hour, day of month, month, day
+of week.</p>
+<div class="code"><pre><code>rules:
+  - id: health-check
+    name: Homepage loads
+    schedule: &quot;*/30 * * * *&quot;   <span class="c"># every 30 minutes</span>
+    steps:
+      - Open the homepage
+    validations:
+      - The main navigation is visible
+
+  - id: checkout-with-card
+    name: Checkout with a card
+    schedule: &quot;0 7 * * 1-5&quot;    <span class="c"># weekdays at 07:00</span>
+    steps:
+      - Buy the first product with a card</code></pre></div>
+<p>List what is scheduled:</p>
+<div class="code"><pre><code>qualyx schedule list</code></pre></div>
+
+<h2 id="cron">crontab</h2>
+<p><code>qualyx schedule cron</code> prints one crontab line per scheduled rule. Each line changes into the project
+directory and runs <code>qualyx run --rule &lt;id&gt; --report</code>, with the output going to
+<code>/tmp/qualyx-&lt;id&gt;.log</code>.</p>
+<div class="code"><pre><code>qualyx schedule cron --project-path /srv/acme-qa --output qualyx.cron
+crontab qualyx.cron   <span class="c"># replaces your crontab; to keep it, paste the lines into crontab -e</span></code></pre></div>
+<p>The machine needs Node.js, <code>qualyx</code>, Claude Code with <code>ANTHROPIC_API_KEY</code>, and the
+variables your config uses, in the environment cron runs with.</p>
+
+<h2 id="github">GitHub Actions</h2>
+<p><code>qualyx schedule github</code> writes a workflow with one cron trigger per distinct schedule. Each trigger runs
+the rules on that schedule, uploads the HTML reports as an artifact, and uploads screenshots when a test fails. It
+can also be started by hand from the Actions tab, for one rule or one app.</p>
+<div class="code"><pre><code>qualyx schedule github --output .github/workflows/qualyx-scheduled.yml</code></pre></div>
+<p>Before you commit it:</p>
+<ul>
+  <li>Add <code>ANTHROPIC_API_KEY</code> as a repository secret.</li>
+  <li>Add the variables your config uses (such as <code>TEST_USER_EMAIL</code>) as secrets and uncomment them in the
+  workflow's <code>env</code> block.</li>
+  <li>The workflow runs <code>npm ci</code> and then <code>qualyx</code>, so <code>qualyx</code> must be a
+  dependency in the repository's <code>package.json</code>.</li>
+</ul>
+<p>GitHub runs scheduled workflows in UTC and may start them a few minutes late.</p>
+
+<h2 id="ci">Run on every deploy</h2>
+<p>To test after each deploy instead, run <code>qualyx run</code> as a step in your pipeline. It exits with
+<code>1</code> when a test fails, which fails the job.</p>
+<div class="code"><span class="label">.github/workflows/qa.yml</span><pre><code>name: QA
+on:
+  push:
+    branches: [main]
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: &#x27;26&#x27;
+      - run: npm install -g qualyx @anthropic-ai/claude-code
+      - run: npx playwright install --with-deps chromium
+      - name: Run QA tests
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
+          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+        run: qualyx run --environment staging --report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-report
+          path: qualyx-reports/</code></pre></div>
+<p>To test a preview deploy whose URL changes on every pull request, use the
+<a href="../api/">API</a> instead: <code>POST /api/v1/qa/runs</code> takes any URL and a plain-English task.</p>
+
+<h2 id="app">Schedules in the app</h2>
+<p>In the Qualyx app, a saved flow can have its own schedule, written in words ("weekdays at 9am") or as cron, and
+the worker runs it. Create one in the dashboard or with <code>POST /api/v1/qa/flows</code>.</p>
+<nav class="pager" aria-label="Pages"><a class="prev" href="reports.html"><span>Previous</span>Reports and history</a><a class="next" href="notifications.html"><span>Next</span>Notifications and integrations</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

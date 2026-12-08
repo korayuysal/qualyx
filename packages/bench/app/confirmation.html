@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order confirmed | Harbor &amp; Pine</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-page="confirmation">
+  <header class="site-header">
+    <a class="logo" href="index.html">Harbor &amp; Pine</a>
+    <nav aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="products.html">Shop</a>
+      <a href="contact.html">Contact</a>
+      <a href="login.html">Log in</a>
+      <a href="cart.html">Cart (<span id="cart-count">0</span>)</a>
+    </nav>
+  </header>
+  <main class="page">
+    <section id="confirmation">
+      <h1>Thank you for your order!</h1>
+      <p>Order number: <strong id="order-number"></strong></p>
+      <p>We sent a confirmation to <span id="order-email"></span>.</p>
+      <p>Total paid: <span id="order-total"></span></p>
+      <a href="products.html">Continue shopping</a>
+    </section>
+  </main>
+  <footer class="site-footer">Harbor &amp; Pine, 12 Quay Street, Portland. Demo shop for the Qualyx benchmark.</footer>
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>

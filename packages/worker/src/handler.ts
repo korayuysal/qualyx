@@ -531,7 +531,8 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
         mailosaur,
       });
     } else if (scenario.yamlContent) {
-      const result = parseConfigFromYaml(scenario.yamlContent);
+      // No ${VAR} from the worker's environment: it holds the database URL and the auth secret.
+      const result = parseConfigFromYaml(scenario.yamlContent, {});
       config = result.config;
       // A YAML scenario's own Mailosaur settings win over the stored integration.
       if (mailosaur && !config.integrations?.mailosaur) {
@@ -569,6 +570,8 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
 
   const executor = new Executor(config, {
     signal,
+    screenshotDir: runScreenshotDir,
+    blockPrivateNetwork: true,
     callbacks: {
       onTestStart(app, rule) {
         console.log(`[job:${runId}] Test starting: ${app.name} / ${rule.name}`);

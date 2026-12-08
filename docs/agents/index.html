@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent skills · Qualyx</title>
+<meta name="description" content="Teach Claude Code, Codex, Cursor and other coding agents to write and run Qualyx browser tests with qualyx agent install.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/">Guide</a>
+    <a href="../agents/" aria-current="page">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Agent skills">
+    <h2>Agent skills</h2>
+    <ul><li><a href="./" aria-current="page">Agent skills</a><ul><li><a href="#what">What the skill does</a></li><li><a href="#install">Install</a></li><li><a href="#where">Where it goes</a></li><li><a href="#hook">The validation hook</a></li><li><a href="#use">Using it</a></li><li><a href="#hosted">Hosted app and MCP</a></li></ul></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>Agent skills</h1>
+<p class="lead">One command teaches the coding agent in your project to write Qualyx tests, run them in a real
+browser, and read the results. Then you can ask it to "check that checkout still works" and it knows how.</p>
+
+<h2 id="what">What the skill does</h2>
+<p><code>qualyx agent install</code> adds a skill called <code>qualyx</code>: a <code>SKILL.md</code> with the
+workflow and a <code>reference.md</code> with every <code>qualyx.yml</code> field. Agents load it when a task
+involves an end-to-end or QA test of a web flow, checking a feature in a real browser after a change, or checking
+a page against a Jira ticket or Figma design. It tells the agent to:</p>
+<ul>
+  <li>Find <code>qualyx.yml</code>, or create one with <code>qualyx init</code>.</li>
+  <li>Write rules the way this guide does: one user action per step, checkable validations, a fitting severity.</li>
+  <li>Never write secrets in the file: use <code>${VAR}</code> and tell you which variables to set.</li>
+  <li>Run <code>qualyx validate</code> and fix every error, then preview with
+  <code>qualyx run --dry-run --verbose --rule &lt;id&gt;</code>.</li>
+  <li>Run one rule at a time, and ask you before running the whole suite or against production.</li>
+  <li>Read the result with <code>qualyx history --limit 1 --format json</code> and open the failure screenshot.</li>
+  <li>When a test fails, decide which side is wrong: report or fix a broken app, and never weaken a test to make
+  it pass. Change the rule only when the test itself is wrong.</li>
+  <li>Use <code>qualyx feature-verify</code> to check a page against a Jira ticket or Figma design.</li>
+</ul>
+
+<h2 id="install">Install</h2>
+<p>From the root of your project:</p>
+<div class="code"><pre><code>npx qualyx agent install</code></pre></div>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>--hook</code></td><td>Also add a Claude Code hook that validates <code>qualyx.yml</code> after every edit. See <a href="#hook">below</a>.</td></tr>
+  <tr><td><code>-f, --force</code></td><td>Overwrite skill files that already exist, for example to update them after upgrading Qualyx. Without it, existing files are kept, so your own changes survive.</td></tr>
+  <tr><td><code>-d, --dir &lt;path&gt;</code></td><td>The project directory. Default: the current one.</td></tr>
+</table></div>
+<p>Commit the files it writes, so everyone working on the project, and their agents, gets the skill.</p>
+
+<h2 id="where">Where it goes</h2>
+<p>Agents look for project skills in two places, so the skill is written to both:</p>
+<div class="table"><table>
+  <tr><th>Folder</th><th>Read by</th></tr>
+  <tr><td><code>.agents/skills/qualyx/</code></td><td>Codex, Cursor and most other coding agents</td></tr>
+  <tr><td><code>.claude/skills/qualyx/</code></td><td>Claude Code</td></tr>
+</table></div>
+<p>If <code>.claude/skills</code> is a link to <code>.agents/skills</code>, as in many repositories, the files are
+written once.</p>
+
+<h2 id="hook">The validation hook</h2>
+<div class="code"><pre><code>npx qualyx agent install --hook</code></pre></div>
+<p>This adds a <code>PostToolUse</code> hook to <code>.claude/settings.json</code>, keeping everything else in the
+file. After each <code>Edit</code>, <code>Write</code> or <code>MultiEdit</code> by Claude Code, it runs
+<code>npx --no-install qualyx agent hook</code>, which:</p>
+<ul>
+  <li>Does nothing unless the edited file is <code>qualyx.yml</code>, <code>qualyx.yaml</code>,
+  <code>.qualyx.yml</code> or <code>.qualyx.yaml</code>.</li>
+  <li>Checks it the way <code>qualyx validate</code> does: the YAML parses, every field is valid, and app names and
+  rule ids are unique.</li>
+  <li>If it is invalid, sends the errors back to the agent with "Fix it, then run <code>qualyx validate</code>", so
+  the agent fixes them in the same turn.</li>
+  <li>Names any <code>${VAR}</code> that is not set in the shell, and tells the agent to keep the reference and ask
+  you to set the variable, rather than writing the real value into the file.</li>
+</ul>
+<p>The hook runs no tests and costs nothing. Running the command again does not add it twice. Because it uses
+<code>npx --no-install</code>, Qualyx must be installed in the project or globally:</p>
+<div class="code"><pre><code>npm install -D qualyx</code></pre></div>
+<p>Hooks are a Claude Code feature; other agents get the skill without the hook.</p>
+
+<h2 id="use">Using it</h2>
+<p>Ask in plain words. For example:</p>
+<ul>
+  <li>"Add a Qualyx test that a new user can sign up and sees the welcome screen."</li>
+  <li>"I changed the coupon code logic. Run the checkout test against staging."</li>
+  <li>"Check the billing page against PROJ-123."</li>
+</ul>
+<p>Runs need Claude Code and a browser on the machine; see <a href="../guide/#requirements">Requirements</a>. Each
+run takes minutes and uses tokens, which is why the skill runs one rule at a time.</p>
+
+<h2 id="hosted">Hosted app and MCP</h2>
+<p>If your team uses the Qualyx app, connect its MCP server too. The skill then also lets the agent use
+<code>qualyx.run_qa_test</code>, <code>qualyx.get_qa_report</code> and <code>qualyx.list_recent_runs</code> to test a
+deployed URL, such as a preview, without a local <code>qualyx.yml</code>.</p>
+<div class="code"><pre><code>claude mcp add --transport http qualyx https://app.qualyx.dev/api/v1/mcp \
+  --header &quot;Authorization: Bearer $QUALYX_API_KEY&quot;</code></pre></div>
+<p>See <a href="../api/">API &amp; MCP</a> for API keys and every tool.</p>
+<nav class="pager" aria-label="Pages"><a class="prev" href="../guide/self-hosting.html"><span>Previous</span>Self-hosting</a><a class="next" href="../api/"><span>Next</span>API &amp; MCP</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>
