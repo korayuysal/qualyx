@@ -37,7 +37,7 @@ export function readIdempotencyKey(
     return NextResponse.json({ error: 'Idempotency-Key must be 1 to 200 characters' }, { status: 400 });
   }
   const requestHash = crypto
-    .createHash('sha256')
+    .createHash('sha512')
     .update(`${caller ?? 'server'}\n${canonicalJson(body)}`)
     .digest('hex');
   return { key, requestHash };
