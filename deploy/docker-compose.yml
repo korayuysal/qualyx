@@ -72,6 +72,7 @@ services:
       APP_URL: https://${DOMAIN}
       QUALYX_SCREENSHOTS_DIR: /var/lib/qualyx/screenshots
       HEARTBEAT_URL: ${HEARTBEAT_URL:-}
+      QUALYX_MONTHLY_BUDGET_USD: ${QUALYX_MONTHLY_BUDGET_USD:-}  # scheduled runs check the platform budget too
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}  # the only variable Claude gets from here
     volumes:
       - qualyx_screenshots:/var/lib/qualyx/screenshots

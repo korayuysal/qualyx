@@ -2,6 +2,7 @@ import {
   pgTable,
   text,
   integer,
+  doublePrecision,
   boolean,
   timestamp,
   jsonb,
@@ -64,8 +65,16 @@ export const workspaces = pgTable('workspaces', {
   slug: text('slug').notNull().unique(),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // Run limits; null means the platform default (see run-limits.ts).
+  maxRunsPerDay: integer('max_runs_per_day'),
+  maxConcurrentRuns: integer('max_concurrent_runs'),
+  monthlyBudgetUsd: doublePrecision('monthly_budget_usd'),
 }, (table) => [
   check('workspaces_slug_format', sql`${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+  check(
+    'workspaces_limits_check',
+    sql`(${table.maxRunsPerDay} IS NULL OR ${table.maxRunsPerDay} >= 0) AND (${table.maxConcurrentRuns} IS NULL OR ${table.maxConcurrentRuns} >= 0) AND (${table.monthlyBudgetUsd} IS NULL OR ${table.monthlyBudgetUsd} >= 0)`,
+  ),
 ]);
 
 export const workspaceMembers = pgTable('workspace_members', {
@@ -188,12 +197,26 @@ export const runs = pgTable('runs', {
   triggeredBy: text('triggered_by', { enum: ['manual', 'schedule', 'api'] }).notNull().default('manual'),
   triggeredByUser: uuid('triggered_by_user').references(() => users.id),
   resultJson: jsonb('result_json'),
+  // What the run cost in Claude usage, set when it ends.
+  costUsd: doublePrecision('cost_usd'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('idx_runs_scenario_id').on(table.scenarioId),
   index('idx_runs_workspace_id_started_at').on(table.workspaceId, table.startedAt),
   index('idx_runs_started_at').on(table.startedAt),
   index('idx_runs_status').on(table.status),
+]);
+
+// A retried POST with the same Idempotency-Key returns the run the first one made, instead of a second paid run.
+export const idempotencyKeys = pgTable('idempotency_keys', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  key: text('key').notNull(),
+  requestHash: text('request_hash').notNull(),
+  runId: uuid('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.workspaceId, table.key] }),
+  index('idx_idempotency_keys_created_at').on(table.createdAt),
 ]);
 
 // ============================================================

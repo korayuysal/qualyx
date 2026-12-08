@@ -7,10 +7,12 @@ import { getAppBaseUrl, isValidUuid, parseJsonBody } from '@/lib/http';
 import { db } from '@/lib/db';
 import { audit, auditActorForTriggers } from '@/lib/audit';
 import { enqueueRun, getBoss } from '@/lib/queue';
+import { guardRunLimits } from '@/lib/limits';
 import { computeNextRunAt, validateCron } from '@/lib/cron';
 import {
   HttpUrlSchema,
   HttpsUrlSchema,
+  RunLimitError,
   compileQaBriefToFlow,
   decryptSecret,
   deriveScenarioName,
@@ -146,7 +148,36 @@ const TOOL_PERMISSIONS: Record<string, WorkspacePermission> = {
   'qualyx.send_run_report': 'run',
 };
 
+/** A run refused by a workspace limit becomes a JSON-RPC error the agent can read, with when to retry. */
 export async function POST(request: Request) {
+  const copy = request.clone(); // the handler reads the body; the error reply needs its id
+  try {
+    return await handle(request);
+  } catch (err) {
+    if (!(err instanceof RunLimitError)) throw err;
+    let id: unknown = null;
+    try {
+      id = ((await copy.json()) as { id?: unknown }).id ?? null;
+    } catch {
+      // the body was already rejected as invalid JSON before any run could be made
+    }
+    return NextResponse.json(
+      {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32029,
+          message: err.refusal.message,
+          data: { limit: err.refusal.code, retry_after_seconds: err.refusal.retryAfterSeconds },
+        },
+      },
+      // 200: MCP clients treat other statuses as a transport failure and would not show the agent this error.
+      { status: 200, headers: { 'Retry-After': String(err.refusal.retryAfterSeconds) } },
+    );
+  }
+}
+
+async function handle(request: Request) {
   const gate = await requireWorkspace(request, 'read');
   if (!gate.ok) {
     const status = gate.response.status;
@@ -275,6 +306,7 @@ export async function POST(request: Request) {
           : null;
 
       const { scenario, scheduleId, runId } = await db.transaction(async (tx) => {
+        if (args.run_now === true) await guardRunLimits(tx, access.workspace.id);
         await auditActorForTriggers(tx, access, request);
         const [sc] = await tx
           .insert(schema.scenarios)
@@ -430,6 +462,7 @@ export async function POST(request: Request) {
           : compiled.prompt;
 
       const { scenario, run } = await db.transaction(async (tx) => {
+        await guardRunLimits(tx, access.workspace.id);
         await auditActorForTriggers(tx, access, request);
         const [sc] = await tx
           .insert(schema.scenarios)

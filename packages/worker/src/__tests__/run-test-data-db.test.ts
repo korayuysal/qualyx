@@ -110,6 +110,8 @@ describe('worker run with test data, against Postgres', () => {
     expect(executorOptions[0].screenshotDir).toBe(path.join(process.env.QUALYX_SCREENSHOTS_DIR as string, runId));
     const [run] = await testDb.select().from(schema.runs).where(eq(schema.runs.id, runId));
     expect((run.resultJson as { costUsd?: number }).costUsd).toBe(0.42);
+    // The column the monthly budgets add up.
+    expect(run.costUsd).toBe(0.42);
   });
 
   it('passes the switches to the run and stores the generated data with the result', async () => {

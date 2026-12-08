@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { and, count, desc, eq, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import { generateApiKey, isWorkspaceRole, schema } from '@qualyx/core';
 import { db } from '@/lib/db';
 import { isPlainObject, parseJsonBody } from '@/lib/http';
@@ -54,10 +54,17 @@ export async function POST(request: Request) {
 
   const workspaceId = gate.access.workspace.id;
   const created = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'qualyx-api-keys:' + workspaceId}))`);
     const [{ active }] = await tx
       .select({ active: count() })
       .from(schema.apiKeys)
-      .where(and(eq(schema.apiKeys.workspaceId, workspaceId), isNull(schema.apiKeys.revokedAt)));
+      .where(
+        and(
+          eq(schema.apiKeys.workspaceId, workspaceId),
+          isNull(schema.apiKeys.revokedAt),
+          or(isNull(schema.apiKeys.expiresAt), gt(schema.apiKeys.expiresAt, new Date())),
+        ),
+      );
     if (active >= MAX_ACTIVE_KEYS) return null;
 
     const { key, prefix, hash } = generateApiKey();

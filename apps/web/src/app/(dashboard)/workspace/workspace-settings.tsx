@@ -36,6 +36,8 @@ export function WorkspaceSettings(props: {
   members: Member[];
   invites: Invite[];
   apiKeys: ApiKey[];
+  limits: { maxRunsPerDay: number; maxConcurrentRuns: number; monthlyBudgetUsd: number };
+  usage: { runsLastDay: number; runningNow: number; spentThisMonthUsd: number };
   roles: { role: string; description: string }[];
 }) {
   const router = useRouter();
@@ -48,6 +50,11 @@ export function WorkspaceSettings(props: {
   const [keyDays, setKeyDays] = useState('365');
   const [newKey, setNewKey] = useState<{ name: string; key: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [limitForm, setLimitForm] = useState({
+    max_runs_per_day: String(props.limits.maxRunsPerDay),
+    max_concurrent_runs: String(props.limits.maxConcurrentRuns),
+    monthly_budget_usd: String(props.limits.monthlyBudgetUsd),
+  });
   const [busy, setBusy] = useState(false);
 
   async function call(url: string, method: string, body?: unknown) {
@@ -93,6 +100,15 @@ export function WorkspaceSettings(props: {
     } catch {
       setError('Copy failed: select the key and copy it by hand');
     }
+  }
+
+  async function saveLimits(e: React.FormEvent) {
+    e.preventDefault();
+    await call('/api/workspaces/limits', 'PATCH', {
+      max_runs_per_day: Number(limitForm.max_runs_per_day),
+      max_concurrent_runs: Number(limitForm.max_concurrent_runs),
+      monthly_budget_usd: Number(limitForm.monthly_budget_usd),
+    });
   }
 
   async function createWorkspace(e: React.FormEvent) {
@@ -210,6 +226,53 @@ export function WorkspaceSettings(props: {
           </ul>
         </section>
       )}
+
+      <section className="rounded-lg border border-gray-800 p-4" data-testid="usage-limits">
+        <h2 className="text-lg font-semibold">Usage and limits</h2>
+        <p className="mt-1 text-sm text-gray-400">
+          Every run uses paid AI time, so each workspace has limits. Over a limit, new runs are refused (the API answers
+          429) until there is room again. A run is stopped after 60 minutes.
+        </p>
+        <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+          {[
+            ['Runs in the last 24 hours', `${props.usage.runsLastDay} of ${props.limits.maxRunsPerDay}`],
+            ['Running now', `${props.usage.runningNow} of ${props.limits.maxConcurrentRuns}`],
+            ['Spent this month', `$${props.usage.spentThisMonthUsd.toFixed(2)} of $${props.limits.monthlyBudgetUsd.toFixed(2)}`],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-md border border-gray-800 p-3">
+              <dt className="text-gray-400">{label}</dt>
+              <dd className="mt-1 text-base font-medium tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {props.canCreateWorkspace && (
+          <form onSubmit={saveLimits} className="mt-4 flex flex-wrap items-end gap-3 text-sm">
+            {(
+              [
+                ['max_runs_per_day', 'Runs per 24 hours', '1'],
+                ['max_concurrent_runs', 'Runs at once', '1'],
+                ['monthly_budget_usd', 'Monthly budget (USD)', '0.01'],
+              ] as const
+            ).map(([field, label, step]) => (
+              <label key={field} className="flex flex-col gap-1 text-gray-400">
+                {label}
+                <input
+                  type="number"
+                  min="0"
+                  step={step}
+                  required
+                  value={limitForm[field]}
+                  onChange={(e) => setLimitForm({ ...limitForm, [field]: e.target.value })}
+                  className="w-36 rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-gray-100"
+                />
+              </label>
+            ))}
+            <button type="submit" className={BUTTON}>
+              Save limits
+            </button>
+          </form>
+        )}
+      </section>
 
       {props.canManage && (
         <section className="rounded-lg border border-gray-800 p-4">

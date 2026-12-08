@@ -1,7 +1,7 @@
 import type PgBoss from 'pg-boss';
 import cronParser from 'cron-parser';
 import { and, eq, isNull, lte, or } from 'drizzle-orm';
-import { enqueueRunJob, getDb, schema } from '@qualyx/core';
+import { checkRunLimits, enqueueRunJob, getDb, recordAudit, schema } from '@qualyx/core';
 import { JOB_SCHEDULE_TICK } from './queue.js';
 
 const TICK_CRON = '* * * * *';
@@ -75,15 +75,35 @@ export async function handleScheduleTick(
       }
       claimedSchedule = true;
 
-      const [run] = await db
-        .insert(schema.runs)
-        .values({
-          workspaceId: schedule.workspaceId,
-          scenarioId: schedule.scenarioId,
-          status: 'running',
-          triggeredBy: 'schedule',
-        })
-        .returning({ id: schema.runs.id });
+      const outcome = await db.transaction(async (tx) => {
+        const refusal = await checkRunLimits(tx, schedule.workspaceId, now);
+        if (refusal) {
+          // The slot is skipped, not retried: retrying every minute would only hit the same limit again.
+          await recordAudit(tx, { type: 'schedule' }, {
+            workspaceId: schedule.workspaceId,
+            action: 'schedule.skip',
+            targetType: 'schedule',
+            targetId: schedule.id,
+            metadata: { reason: refusal.code, message: refusal.message },
+          });
+          return { refusal };
+        }
+        const [inserted] = await tx
+          .insert(schema.runs)
+          .values({
+            workspaceId: schedule.workspaceId,
+            scenarioId: schedule.scenarioId,
+            status: 'running',
+            triggeredBy: 'schedule',
+          })
+          .returning({ id: schema.runs.id });
+        return { run: inserted };
+      });
+      const { run, refusal } = outcome;
+      if (!run) {
+        console.warn(`[tick] Skipped schedule ${schedule.id}: ${refusal?.message}`);
+        continue;
+      }
 
       try {
         await enqueueRunJob(

@@ -728,10 +728,15 @@ async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal)
           failed: runResult.failed,
           skipped: runResult.skipped,
           resultJson: runResult,
+          costUsd: runResult.costUsd ?? null,
         })
         .where(and(eq(schema.runs.id, runId), eq(schema.runs.status, 'running')))
         .returning({ id: schema.runs.id });
       if (updated.length === 0) {
+        // The money was spent all the same: count it toward the budgets.
+        if (runResult.costUsd !== undefined) {
+          await db.update(schema.runs).set({ costUsd: runResult.costUsd }).where(eq(schema.runs.id, runId));
+        }
         console.log(`[job:${runId}] Finished after the run was stopped; result not saved.`);
         return;
       }

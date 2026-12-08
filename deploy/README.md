@@ -42,6 +42,11 @@ is generated into `deploy/.env` on the first deploy that needs it: copy it to 1P
   it stops at once. The server-wide `QUALYX_API_KEY` still works as a platform-admin key (it can pick any workspace
   with the `X-Qualyx-Workspace` header); once clients use workspace keys, remove it from `deploy/.env`.
 
+- Run limits: each workspace may start 50 runs per 24 hours, run 2 at once and spend $20 a month (defaults; a
+  platform admin changes them on the Workspace page). `QUALYX_MONTHLY_BUDGET_USD` caps all workspaces together:
+  keep it under the Anthropic key's spend limit. Over a limit the API answers 429 with `Retry-After`; a scheduled run
+  over a limit is skipped and logged as `schedule.skip`. Workspace API keys are also limited to 120 requests a minute.
+
 - Audit log (Audit log page, workspace admins; `GET /api/audit`, `?format=csv` to export): every change, run,
   sign-up, sign-in and failed sign-in to an existing account, with who, when and the client IP (the right-most
   `X-Forwarded-For` entry, which Caddy sets). Kept 365 days; the worker

@@ -202,7 +202,8 @@ describe('migration 0006 on existing data', () => {
   it('adds the log without inventing events for old runs, and logs new ones', async () => {
     await migrate('0006');
     const sc = await addScenario();
-    await db.insert(schema.runs).values({ workspaceId: WS, scenarioId: sc.id });
+    // Plain SQL: the query builder would name columns that later migrations add.
+    await client.query('insert into runs (workspace_id, scenario_id) values ($1, $2)', [WS, sc.id]);
     for (const f of fs.readdirSync(MIGRATIONS_DIR).filter((f) => f >= '0006' && f.endsWith('.sql')).sort()) {
       await client.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, f), 'utf8'));
     }

@@ -6,6 +6,7 @@ import { roleAllows, schema, type WorkspacePermission, type WorkspaceRole } from
 import { db } from '@/lib/db';
 import { isValidUuid } from '@/lib/http';
 import { sessionIdentity, verifyApiOrSession, type ApiAuthResult } from '@/lib/api-auth';
+import { takeRequest } from '@/lib/rate-limit';
 
 /** The workspace the browser last switched to. */
 export const WORKSPACE_COOKIE = 'qualyx_workspace';
@@ -128,6 +129,19 @@ function denied(role: WorkspaceRole, permission: WorkspacePermission): AccessRes
   };
 }
 
+function rateLimited(identity: ApiAuthResult): AccessResult | null {
+  if (!identity.apiKey) return null;
+  const wait = takeRequest(identity.apiKey.id);
+  if (wait === null) return null;
+  return {
+    ok: false,
+    response: NextResponse.json(
+      { error: 'Too many requests for this API key; slow down', retry_after_seconds: wait },
+      { status: 429, headers: { 'Retry-After': String(wait) } },
+    ),
+  };
+}
+
 /**
  * For routes about one row (a run in a link from Slack or email): use the row's own workspace, whatever the
  * switcher cookie says, as long as the caller can open it. Otherwise the row is "not found". An explicit
@@ -143,6 +157,8 @@ export async function requireWorkspaceOf(
   if (!identity.authorized) {
     return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
+  const limited = rateLimited(identity);
+  if (limited) return limited;
   const missing: AccessResult = { ok: false, response: NextResponse.json({ error: notFound }, { status: 404 }) };
   const workspaceId = await findWorkspaceId();
   if (!workspaceId) return missing;
@@ -163,6 +179,9 @@ export async function requireWorkspace(request: Request, permission: WorkspacePe
   if (!identity.authorized) {
     return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
+
+  const limited = rateLimited(identity);
+  if (limited) return limited;
 
   const fromHeader = explicitWorkspace(request);
   const access = await resolveWorkspaceAccess(identity, fromHeader ?? readCookie(request, WORKSPACE_COOKIE));

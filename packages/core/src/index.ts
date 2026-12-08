@@ -141,3 +141,14 @@ export { AUDIT_RETENTION_DAYS, recordAudit, setAuditActor, changedFields, pruneA
 export type { AuditActor, AuditActorType, AuditEntry } from './audit.js';
 export { API_KEY_PREFIX, generateApiKey, hashApiKey, looksLikeApiKey } from './api-keys.js';
 export type { NewApiKey } from './api-keys.js';
+export {
+  DEFAULT_RUN_LIMITS,
+  RunLimitError,
+  checkRunLimits,
+  evaluateRunLimits,
+  monthStartUtc,
+  platformMonthlyBudgetUsd,
+  workspaceRunLimits,
+  workspaceRunUsage,
+} from './run-limits.js';
+export type { LimitCode, LimitRefusal, RunLimits, RunUsage } from './run-limits.js';
