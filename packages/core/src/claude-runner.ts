@@ -264,12 +264,19 @@ function listImages(dir: string): string[] {
     .filter((f) => fs.statSync(f).isFile());
 }
 
-function uniqueDestination(dir: string, name: string): string {
-  const ext = path.extname(name);
-  const base = path.basename(name, ext);
-  let candidate = path.join(dir, name);
-  for (let n = 2; fs.existsSync(candidate); n++) candidate = path.join(dir, `${base}-${n}${ext}`);
-  return candidate;
+/** Copy without overwriting: parallel tests of a run share the folder and may pick the same names. */
+function copyToUniqueName(file: string, dir: string): string {
+  const ext = path.extname(file);
+  const base = path.basename(file, ext);
+  for (let n = 1; ; n++) {
+    const dest = path.join(dir, n === 1 ? `${base}${ext}` : `${base}-${n}${ext}`);
+    try {
+      fs.copyFileSync(file, dest, fs.constants.COPYFILE_EXCL);
+      return dest;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
 }
 
 /**
@@ -286,11 +293,7 @@ export function collectScreenshots(
   const copies = new Map<string, string>();
   if (screenshotDir) {
     fs.mkdirSync(screenshotDir, { recursive: true });
-    for (const file of listImages(realWorkDir)) {
-      const dest = uniqueDestination(screenshotDir, path.basename(file));
-      fs.copyFileSync(file, dest);
-      copies.set(file, dest);
-    }
+    for (const file of listImages(realWorkDir)) copies.set(file, copyToUniqueName(file, screenshotDir));
   }
 
   const reported = response.screenshot?.trim();
