@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in | Harbor &amp; Pine</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-page="login">
+  <header class="site-header">
+    <a class="logo" href="index.html">Harbor &amp; Pine</a>
+    <nav aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="products.html">Shop</a>
+      <a href="contact.html">Contact</a>
+      <a href="login.html">Log in</a>
+      <a href="cart.html">Cart (<span id="cart-count">0</span>)</a>
+    </nav>
+  </header>
+  <main class="page">
+    <h1>Log in</h1>
+    <form id="login-form" class="narrow" novalidate>
+      <label>Email <input name="email" type="email" autocomplete="username"></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+      <p id="login-error" class="form-error" role="alert"></p>
+      <button class="button" type="submit">Log in</button>
+    </form>
+  </main>
+  <footer class="site-footer">Harbor &amp; Pine, 12 Quay Street, Portland. Demo shop for the Qualyx benchmark.</footer>
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>
