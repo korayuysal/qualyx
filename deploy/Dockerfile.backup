@@ -1,0 +1,5 @@
+# Nightly encrypted database backups (scripts/backup.sh) and restores (scripts/restore.sh).
+FROM postgres:18.7-alpine
+RUN apk add --no-cache openssl rclone
+COPY deploy/scripts/backup.sh deploy/scripts/restore.sh /usr/local/bin/
+WORKDIR /backups
