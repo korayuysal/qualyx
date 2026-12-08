@@ -68,9 +68,15 @@ is generated into `deploy/.env` on the first deploy that needs it: copy it to 1P
 
 ## Claude credentials for the worker
 
-The worker runs the Claude CLI with the credentials in `/opt/qualyx/deploy/claude-home/.claude` (never shipped by CD,
-never in the repo). Until they are there, test jobs fail at the Claude step. After copying or rotating them:
-`docker compose --env-file deploy/.env -f deploy/docker-compose.yml restart worker`.
+The worker runs the Claude CLI with `ANTHROPIC_API_KEY` from `deploy/.env` (an Anthropic Console key; set a monthly
+spend limit and an alert in the Console). Until it is set, test jobs fail at the Claude step. After setting or
+rotating it: `docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d worker`.
+The old login folder `deploy/claude-home` is no longer used: delete it on the server and sign that login out.
+
+Claude gets only that key and a few basics (PATH, HOME, locale), no shell and no file access: it drives Chromium
+through the Playwright MCP server, which is blocked from localhost, private networks and cloud metadata. The worker
+container gets only the variables it reads (not `env_file`), runs read-only without Linux capabilities. Threat model
+and next steps: `SECURITY.md`.
 
 ## Operations
 
