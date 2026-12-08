@@ -4,7 +4,7 @@ Production runs on the shared Hetzner server maskly-prod (with maskly, Lecture S
 compose project `qualyx` in `/opt/qualyx`: `web` (Next.js), `worker` (pg-boss + Playwright + Claude CLI), its own
 Postgres `db`, and a nightly `backup`. The server's Caddy (maskly repo, `infra/Caddyfile`) serves
 `https://app.qualyx.dev` (`DOMAIN`) and proxies to `qualyx-web`. pg-boss uses the same Postgres; no separate queue.
-Docs live at `docs.qualyx.dev` (GitHub Pages, not part of this stack).
+The `docs` service serves the docs site (`docs/`) at `docs.qualyx.dev`; it ships with every deploy.
 
 ## Continuous deployment
 
@@ -139,28 +139,47 @@ pick the chat). In UptimeRobot, My Settings -> Alert contacts -> add email and T
 
 ## Domain: app.qualyx.dev
 
-The app lives at `https://app.qualyx.dev` (`DOMAIN` in `deploy/.env`); docs at `docs.qualyx.dev` (GitHub Pages).
-The old host `qualyx.korayuysal.com` only redirects. Steps for the owner:
+Everything runs on this server behind its Caddy:
+
+| Host | Serves |
+|------|--------|
+| `app.qualyx.dev` | the app (`DOMAIN` in `deploy/.env`), container `qualyx-web` |
+| `docs.qualyx.dev` | the docs site, container `qualyx-docs` |
+| `qualyx.dev`, `www.qualyx.dev` | permanent redirect to `docs.qualyx.dev` (its front page is the landing page) |
+| `qualyx.korayuysal.com` | permanent redirect to `app.qualyx.dev` |
+
+Steps for the owner:
 
 1. **Cloudflare DNS** (zone `qualyx.dev`):
 
    | Type  | Name   | Content                          | Proxy status |
    |-------|--------|----------------------------------|--------------|
    | A     | `app`  | `91.98.196.67`                   | DNS only     |
-   | AAAA  | `app`  | the server's IPv6, if Caddy listens on it | DNS only |
-   | CNAME | `docs` | `korayuysal.github.io`           | DNS only     |
+   | A     | `docs` | `91.98.196.67`                   | DNS only     |
+   | A     | `@`    | `91.98.196.67`                   | DNS only     |
+   | A     | `www`  | `91.98.196.67`                   | DNS only     |
+
+   Add matching AAAA records with the server's IPv6 if Caddy listens on it.
 
    DNS only (grey cloud) for `app`: Caddy gets its own Let's Encrypt certificate and sets the client IP that the
    audit log records (right-most `X-Forwarded-For`). Proxied (orange cloud) would make every audit entry show a
    Cloudflare IP unless Caddy is taught to trust Cloudflare's ranges, add a second TLS hop (needs SSL mode
    "Full (strict)"), and cut the live run stream (server-sent events) at Cloudflare's 100-second timeout.
-   DNS only for `docs` too: GitHub Pages issues its own certificate and fails to while the record is proxied.
-2. **Caddy** (maskly repo, `infra/Caddyfile`): replace the qualyx site block with these two, then reload Caddy:
+   DNS only for the other names too, so Caddy can get their certificates the same way.
+2. **Caddy** (maskly repo, `infra/Caddyfile`): replace the qualyx site block with these, then reload Caddy:
 
    ```caddyfile
    app.qualyx.dev {
    	encode zstd gzip
    	reverse_proxy qualyx-web:3000
+   }
+
+   docs.qualyx.dev {
+   	reverse_proxy qualyx-docs:8080
+   }
+
+   qualyx.dev, www.qualyx.dev {
+   	redir https://docs.qualyx.dev{uri} permanent
    }
 
    qualyx.korayuysal.com {

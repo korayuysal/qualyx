@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { schema } from '@qualyx/core';
 
-// The published API docs (docs/openapi.yaml, served by GitHub Pages) must describe the routes that exist.
+// The published API docs (docs/openapi.yaml, served at docs.qualyx.dev) must describe the routes that exist.
 const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 const API_DIR = join(ROOT, 'apps/web/src/app/api/v1');
 const spec = parse(readFileSync(join(ROOT, 'docs/openapi.yaml'), 'utf-8'));

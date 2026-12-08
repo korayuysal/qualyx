@@ -39,6 +39,25 @@ services:
     mem_limit: 768m
     memswap_limit: 768m
 
+  # The docs site (docs/ in the repo) for docs.qualyx.dev: static files only, on the shared network so the server's
+  # Caddy can reach it, and nothing else.
+  docs:
+    build: {context: .., dockerfile: deploy/Dockerfile.docs}
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/data:uid=65534,gid=65534", "/config:uid=65534,gid=65534"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      retries: 6
+    networks: {infra: {aliases: [qualyx-docs]}}
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: "0.25"
+
   # Runs the test jobs: Playwright browsers driven by the Claude CLI. Capped so it cannot starve the other apps.
   worker:
     build: {context: .., dockerfile: deploy/Dockerfile.worker}
