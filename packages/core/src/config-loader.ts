@@ -4,7 +4,7 @@ import { parse as parseYaml } from 'yaml';
 import { ZodError } from 'zod';
 import { QualyxConfigSchema, type QualyxConfig } from './types/index.js';
 
-const DEFAULT_CONFIG_FILES = ['qualyx.yml', 'qualyx.yaml', '.qualyx.yml', '.qualyx.yaml'];
+export const DEFAULT_CONFIG_FILES = ['qualyx.yml', 'qualyx.yaml', '.qualyx.yml', '.qualyx.yaml'];
 
 export class ConfigLoadError extends Error {
   constructor(

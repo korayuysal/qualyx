@@ -298,6 +298,20 @@ qualyx schedule github            # Generate GitHub Actions workflow
 qualyx schedule github --output .github/workflows/qualyx.yml
 ```
 
+### `qualyx agent install`
+
+Let coding agents (Claude Code, Codex, Cursor and others that read `.agents/skills`) write and run Qualyx tests.
+Adds a `qualyx` skill to `.agents/skills/` and `.claude/skills/`.
+
+```bash
+qualyx agent install              # Add the skill
+qualyx agent install --hook       # Also validate qualyx.yml after each Claude Code edit
+qualyx agent install --force      # Overwrite skill files you have changed
+```
+
+The hook goes in `.claude/settings.json`. When the agent edits a Qualyx config, the hook validates it and sends
+any errors back to the agent. It runs no tests.
+
 ## Integrations
 
 ### Slack Notifications
