@@ -38,8 +38,12 @@ npm install -g qualyx
 ```
 
 **Requirements:**
-- Node.js 18+
-- Claude Code CLI (`npm install -g @anthropic-ai/claude-code`)
+- Node.js 20+
+- Claude Code CLI (`npm install -g @anthropic-ai/claude-code`), signed in (`claude login`) or with `ANTHROPIC_API_KEY` set
+- Chromium for Playwright (`npx playwright install chromium`)
+
+Claude gets only browser tools (the Playwright MCP server that comes with Qualyx): no shell, no file access, and
+none of your environment variables except the few it needs (PATH, HOME, locale, `ANTHROPIC_API_KEY`, proxy settings).
 
 ## Quick Start
 
@@ -487,6 +491,7 @@ jobs:
       - name: Install dependencies
         run: |
           npm install -g qualyx @anthropic-ai/claude-code
+          npx playwright install --with-deps chromium
 
       - name: Run QA tests
         env:
