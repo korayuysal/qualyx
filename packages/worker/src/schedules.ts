@@ -99,11 +99,11 @@ export async function handleScheduleTick(
           .returning({ id: schema.runs.id });
         return { run: inserted };
       });
-      if (!('run' in outcome)) {
-        console.warn(`[tick] Skipped schedule ${schedule.id}: ${outcome.refusal.message}`);
+      const { run, refusal } = outcome;
+      if (!run) {
+        console.warn(`[tick] Skipped schedule ${schedule.id}: ${refusal?.message}`);
         continue;
       }
-      const { run } = outcome;
 
       try {
         await enqueueRunJob(
