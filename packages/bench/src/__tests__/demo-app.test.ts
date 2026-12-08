@@ -3,6 +3,19 @@ import { runInNewContext } from 'node:vm';
 import { BUGS, applyBugs } from '../bugs.js';
 import { startDemoServer, type DemoServer } from '../server.js';
 
+/** Bodies of the page's <script> elements: our own demo HTML, so a plain scan is enough. */
+function inlineScripts(html: string): string[] {
+  const lower = html.toLowerCase();
+  const bodies: string[] = [];
+  for (let at = lower.indexOf('<script'); at >= 0; at = lower.indexOf('<script', at + 1)) {
+    const open = lower.indexOf('>', at);
+    const close = lower.indexOf('</script', open);
+    if (open < 0 || close < 0) break;
+    bodies.push(html.slice(open + 1, close));
+  }
+  return bodies;
+}
+
 // Proves that each planted bug really shows up in what the server sends, and that the clean app has none of
 // them. Without this, a refactor of the demo app could disarm a bug and the benchmark would score nonsense.
 
@@ -161,7 +174,7 @@ const SYMPTOMS: Record<string, (base: string) => Promise<boolean>> = {
   },
   async 'console-error'(base) {
     const html = await text(`${base}index.html`);
-    const inline = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)].map((m) => m[1]);
+    const inline = inlineScripts(html);
     return inline.some((code) => {
       try {
         runInNewContext(code, { window: {} });
