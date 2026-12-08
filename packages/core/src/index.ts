@@ -2,7 +2,7 @@
 export * from './executor.js';
 export * from './claude-runner.js';
 export * from './prompt-builder.js';
-export { loadConfig, parseConfigFromYaml, findConfigFile, getApp, getRule, getEnvironmentUrl, getConfigDir, getScheduledRules, getAppSetup, ConfigLoadError } from './config-loader.js';
+export { loadConfig, parseConfigFromYaml, findConfigFile, getApp, getRule, getEnvironmentUrl, getConfigDir, getScheduledRules, getAppSetup, ConfigLoadError, DEFAULT_CONFIG_FILES } from './config-loader.js';
 export type { LoadConfigResult } from './config-loader.js';
 export * from './retry-handler.js';
 export * from './feature-verify-prompt.js';

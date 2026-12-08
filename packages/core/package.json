@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@faker-js/faker": "^10.6.0",
+    "@playwright/mcp": "0.0.86",
     "better-sqlite3": "^13.2.0",
     "chalk": "^5.4.1",
     "drizzle-orm": "^0.45.2",

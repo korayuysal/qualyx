@@ -8,6 +8,7 @@ import type {
   RunOptions,
   PromptContext,
   ClaudeResponse,
+  ClaudeRunnerOptions,
 } from './types/index.js';
 import { getApp, getRule, getEnvironmentUrl, getAppSetup } from './config-loader.js';
 import { buildExecutionPrompt, buildDryRunPrompt } from './prompt-builder.js';
@@ -35,6 +36,16 @@ export interface ExecutorOptions extends RunOptions {
   callbacks?: ExecutorCallbacks;
   /** Stops the run: no new test starts and the running Claude process is killed. */
   signal?: AbortSignal;
+  /** Where the browser's screenshots are kept (the worker's run folder). */
+  screenshotDir?: string;
+  /** Keep the browser off localhost, private networks and cloud metadata (the hosted worker). */
+  blockPrivateNetwork?: boolean;
+}
+
+/** Add two reported costs; undefined if neither was reported. Rounded to drop float noise. */
+export function addCost(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined && b === undefined) return undefined;
+  return Math.round(((a ?? 0) + (b ?? 0)) * 1e6) / 1e6;
 }
 
 /**
@@ -47,6 +58,7 @@ export class Executor {
   private setupCompleted: Map<string, boolean>;
   private setupErrors: Map<string, string>;
   private runId: string = randomUUID();
+  private setupCostUsd: number | undefined;
 
   constructor(config: QualyxConfig, options: ExecutorOptions = {}) {
     this.config = config;
@@ -71,6 +83,7 @@ export class Executor {
     }
 
     this.runId = randomUUID();
+    this.setupCostUsd = undefined;
     const runId = this.runId;
     const startedAt = new Date().toISOString();
 
@@ -87,6 +100,7 @@ export class Executor {
 
     const completedAt = new Date().toISOString();
     const duration = new Date(completedAt).getTime() - new Date(startedAt).getTime();
+    const costUsd = results.reduce<number | undefined>((sum, r) => addCost(sum, r.costUsd), this.setupCostUsd);
 
     const runResult: RunResult = {
       runId,
@@ -99,6 +113,7 @@ export class Executor {
       skipped: results.filter((r) => r.status === 'skipped').length,
       results,
       environment: this.options.environment || 'default',
+      ...(costUsd !== undefined ? { costUsd } : {}),
     };
 
     // Notify run complete
@@ -267,13 +282,8 @@ export class Executor {
       ? buildDryRunPrompt(lastContext)
       : buildExecutionPrompt(lastContext);
 
-    result = await runClaude(prompt, {
-      timeout,
-      dryRun: this.options.dryRun,
-      headless: !this.options.headed,
-      signal: this.options.signal,
-      env: this.claudeEnv(),
-    });
+    result = await runClaude(prompt, this.claudeOptions(timeout));
+    let costUsd = result.costUsd;
 
     // Retry loop
     while (shouldRetry(result, retryCount, maxRetries)) {
@@ -294,13 +304,8 @@ export class Executor {
 
       // Execute with enhanced context
       const retryPrompt = buildExecutionPrompt(lastContext);
-      result = await runClaude(retryPrompt, {
-        timeout,
-        dryRun: this.options.dryRun,
-        headless: !this.options.headed,
-        signal: this.options.signal,
-        env: this.claudeEnv(),
-      });
+      result = await runClaude(retryPrompt, this.claudeOptions(timeout));
+      costUsd = addCost(costUsd, result.costUsd);
     }
 
     const completedAt = new Date().toISOString();
@@ -322,6 +327,7 @@ export class Executor {
       screenshot: result.screenshot,
       retryCount,
       ...(lastContext.testData ? { testData: lastContext.testData } : {}),
+      ...(costUsd !== undefined ? { costUsd } : {}),
     };
 
     // Notify test complete
@@ -352,6 +358,18 @@ export class Executor {
       locale: app.locale,
       emailDomain: mailosaur ? mailosaurEmailDomain(mailosaur.server_id) : undefined,
     });
+  }
+
+  private claudeOptions(timeout: number): Partial<ClaudeRunnerOptions> {
+    return {
+      timeout,
+      dryRun: this.options.dryRun,
+      headless: !this.options.headed,
+      signal: this.options.signal,
+      env: this.claudeEnv(),
+      screenshotDir: this.options.screenshotDir,
+      blockPrivateNetwork: this.options.blockPrivateNetwork,
+    };
   }
 
   /** Secrets the agent may use but that must stay out of the prompt (and so out of logs and reports). */
@@ -405,13 +423,8 @@ export class Executor {
         ? buildDryRunPrompt(context)
         : buildExecutionPrompt(context);
 
-      const result = await runClaude(prompt, {
-        timeout,
-        dryRun: this.options.dryRun,
-        headless: !this.options.headed,
-        signal: this.options.signal,
-        env: this.claudeEnv(),
-      });
+      const result = await runClaude(prompt, this.claudeOptions(timeout));
+      this.setupCostUsd = addCost(this.setupCostUsd, result.costUsd);
 
       if (result.status === 'passed') {
         this.setupCompleted.set(app.name, true);
