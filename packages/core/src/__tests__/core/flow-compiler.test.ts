@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   compileQaBriefToFlow,
   configFromFlow,
+  FLOW_TEST_TIMEOUT_MS,
   parseNaturalSchedule,
   detectNotificationChannels,
   detectNotifyPolicy,
@@ -108,6 +109,11 @@ describe('AI / Human QA Flow Compiler', () => {
       });
 
       expect(cfg.apps[0].url).toBe('https://app.example.com');
+      // Minutes for an agent on a real site (the 30 s CLI default failed every run), with every retry inside the
+      // 60-minute run limit.
+      expect(cfg.organization.defaults?.timeout).toBe(FLOW_TEST_TIMEOUT_MS);
+      expect(FLOW_TEST_TIMEOUT_MS).toBeGreaterThanOrEqual(10 * 60 * 1000);
+      expect(FLOW_TEST_TIMEOUT_MS * (1 + (cfg.organization.defaults?.retries ?? 0))).toBeLessThanOrEqual(60 * 60 * 1000);
       expect(cfg.apps[0].screenshots?.on_failure).toBe(true);
       expect(cfg.apps[0].screenshots?.on_success).toBe(true);
       expect(cfg.apps[0].rules[0].steps[0]).toContain('Verify SSO button appears above password input');
