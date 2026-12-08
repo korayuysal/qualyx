@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qualyx.yml reference · Qualyx Guide</title>
+<meta name="description" content="Every field of qualyx.yml: organization defaults, apps, environments, auth, setup, rules, steps, test data and payments.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/" aria-current="page">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Guide">
+    <h2>Guide</h2>
+    <ul><li><a href="./">Install and first test</a></li><li><a href="configuration.html" aria-current="page">qualyx.yml reference</a><ul><li><a href="#file">The file</a></li><li><a href="#organization">organization</a></li><li><a href="#apps">apps</a></li><li><a href="#auth">auth</a></li><li><a href="#rules">rules</a></li><li><a href="#steps">Steps</a></li><li><a href="#test-data">Test data</a></li><li><a href="#payments">Payments</a></li><li><a href="#example">Full example</a></li></ul></li><li><a href="cli.html">CLI commands</a></li><li><a href="reports.html">Reports and history</a></li><li><a href="schedules.html">Schedules</a></li><li><a href="notifications.html">Notifications and integrations</a></li><li><a href="self-hosting.html">Self-hosting</a></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>qualyx.yml reference</h1>
+<p class="lead">Every field the CLI accepts, with its default. Run <code>qualyx validate</code> after a change: it
+reports the field and the reason for each error.</p>
+
+<h2 id="file">The file</h2>
+<p>The CLI looks for <code>qualyx.yml</code>, <code>qualyx.yaml</code>, <code>.qualyx.yml</code> or
+<code>.qualyx.yaml</code> in the current directory, in that order. Pass <code>--config &lt;path&gt;</code> to use
+another file.</p>
+<p>Any string can contain <code>${VAR_NAME}</code>. It is replaced with the environment variable when the file is
+loaded. A variable that is not set stays as written, and <code>qualyx validate</code> warns about it
+(<code>--strict</code> makes that an error).</p>
+<p>The top level has four blocks:</p>
+<div class="table"><table>
+  <tr><th>Field</th><th>Required</th><th>What it is</th></tr>
+  <tr><td><code>organization</code></td><td>yes</td><td>Your name and the defaults for every test.</td></tr>
+  <tr><td><code>apps</code></td><td>yes, at least one</td><td>The sites under test and their rules.</td></tr>
+  <tr><td><code>notifications</code></td><td>no</td><td>Where to send results. See <a href="notifications.html">Notifications</a>.</td></tr>
+  <tr><td><code>integrations</code></td><td>no</td><td>Jira and Mailosaur. See <a href="notifications.html#jira">Integrations</a>.</td></tr>
+</table></div>
+
+<h2 id="organization">organization</h2>
+<div class="table"><table>
+  <tr><th>Field</th><th>Default</th><th>What it does</th></tr>
+  <tr><td><code>name</code></td><td>required</td><td>Shown in reports and notifications.</td></tr>
+  <tr><td><code>defaults.timeout</code></td><td><code>30000</code></td><td>Time limit per test, in milliseconds.</td></tr>
+  <tr><td><code>defaults.retries</code></td><td><code>2</code></td><td>How often a failed test is tried again, 0 to 5. A retry is told the previous error.</td></tr>
+</table></div>
+
+<h2 id="apps">apps</h2>
+<p>One entry per site. App names must be unique.</p>
+<div class="table"><table>
+  <tr><th>Field</th><th>What it does</th></tr>
+  <tr><td><code>name</code></td><td>Required. Used by <code>qualyx run --app</code>.</td></tr>
+  <tr><td><code>url</code></td><td>Required. The base URL, <code>http://</code> or <code>https://</code>.</td></tr>
+  <tr><td><code>environments</code></td><td>Named URLs, for example <code>staging: https://staging.example.com</code>. <code>qualyx run --environment staging</code> uses that URL instead of <code>url</code>.</td></tr>
+  <tr><td><code>locale</code></td><td>The language of the site's UI, such as <code>de</code> or <code>cs</code>. The agent then looks for labels in that language, and generated test data matches it.</td></tr>
+  <tr><td><code>auth</code></td><td>How to sign in. See <a href="#auth">auth</a>.</td></tr>
+  <tr><td><code>screenshots</code></td><td><code>on_failure</code> (default <code>true</code>), <code>on_success</code> (default <code>false</code>) and <code>each_step</code> (default <code>false</code>).</td></tr>
+  <tr><td><code>setup</code></td><td>Steps run once per app before its first rule, such as signing in. If setup fails, the rules that use it are skipped.</td></tr>
+  <tr><td><code>payment_test_mode</code></td><td>Default <code>false</code>. See <a href="#payments">Payments</a>.</td></tr>
+  <tr><td><code>rules</code></td><td>Required, at least one. See <a href="#rules">rules</a>.</td></tr>
+</table></div>
+
+<h2 id="auth">auth</h2>
+<div class="table"><table>
+  <tr><th>Field</th><th>What it does</th></tr>
+  <tr><td><code>type</code></td><td><code>form-login</code>, <code>basic</code>, <code>bearer</code>, <code>cookie</code> or <code>none</code> (default).</td></tr>
+  <tr><td><code>login_url</code></td><td>The sign-in page.</td></tr>
+  <tr><td><code>credentials</code></td><td>Key and value pairs, such as <code>email</code> and <code>password</code>. Use <code>${VAR}</code> for the values.</td></tr>
+</table></div>
+<p>The type, login URL and credentials are given to the browser agent with every test of the app; your steps say
+when to sign in. Credentials are masked in <code>--dry-run</code> output.</p>
+<div class="code"><pre><code>auth:
+  type: form-login
+  login_url: https://acme.example.com/login
+  credentials:
+    email: ${TEST_USER_EMAIL}
+    password: ${TEST_USER_PASSWORD}</code></pre></div>
+
+<h2 id="rules">rules</h2>
+<p>Each rule is one test. Rule ids must be unique within an app.</p>
+<div class="table"><table>
+  <tr><th>Field</th><th>What it does</th></tr>
+  <tr><td><code>id</code></td><td>Required. Used by <code>qualyx run --rule</code>. Kebab-case reads best.</td></tr>
+  <tr><td><code>name</code></td><td>Required. One line a person can read; shown in reports.</td></tr>
+  <tr><td><code>severity</code></td><td><code>critical</code>, <code>high</code>, <code>medium</code> (default) or <code>low</code>.</td></tr>
+  <tr><td><code>steps</code></td><td>Required, at least one. See <a href="#steps">Steps</a>.</td></tr>
+  <tr><td><code>validations</code></td><td>What must be true at the end. Each one should be something the agent can check on the page.</td></tr>
+  <tr><td><code>timeout</code></td><td>Overrides <code>defaults.timeout</code> for this rule, in milliseconds. <code>qualyx run --timeout</code> overrides both.</td></tr>
+  <tr><td><code>skip_setup</code></td><td><code>true</code> to run this rule without the app's <code>setup</code> steps.</td></tr>
+  <tr><td><code>schedule</code></td><td>A cron expression, used by <a href="schedules.html"><code>qualyx schedule</code></a>.</td></tr>
+  <tr><td><code>generate_test_data</code></td><td><code>true</code> to give the agent fake people for forms. See <a href="#test-data">Test data</a>.</td></tr>
+</table></div>
+
+<h2 id="steps">Steps</h2>
+<p>A step is a string, or an object with an <code>action</code> and optional <code>hint</code> and
+<code>caution</code>:</p>
+<div class="code"><pre><code>steps:
+  - Open the product page for &quot;Blue Mug&quot;
+  - Click &quot;Add to cart&quot;
+  - action: Apply the coupon SAVE10
+    hint: The coupon field is collapsed under &quot;Have a code?&quot;
+    caution: Do not click &quot;Remove all&quot;</code></pre></div>
+<p>One action per step, in order. Add a <code>hint</code> only when an element is hard to find, and a
+<code>caution</code> for anything the agent must not do.</p>
+
+<h2 id="test-data">Test data</h2>
+<p>With <code>generate_test_data: true</code>, the agent gets a made-up customer (name, email, phone, birth date,
+nationality, passport, address), three more adults, two children and public test cards. It uses them for sign-up,
+checkout, booking and passenger forms, and never invents other personal data. The data follows the app's
+<code>locale</code>, changes with every run, and is saved with the result so a failure can be reproduced. With a
+<a href="notifications.html#mailosaur">Mailosaur</a> integration, the emails use your Mailosaur server's domain,
+so the agent can read the messages your app sends.</p>
+
+<h2 id="payments">Payments</h2>
+<p>By default the agent never completes a payment. It fills in checkout up to the button that charges money, stops
+there, and marks the step as passed with "stopped before payment". Validations that need a completed payment are
+reported as not checked.</p>
+<p>Set <code>payment_test_mode: true</code> on an app only when its payment provider runs in test or sandbox mode.
+The agent may then pay, but only with published test cards (the ones in the generated test data, or Visa 4242 4242 4242
+4242 without it), and approves 3-D Secure test pages. Other cards, bank accounts and wallets are never used.</p>
+
+<h2 id="example">Full example</h2>
+<div class="code"><span class="label">qualyx.yml</span><pre><code>organization:
+  name: Acme
+  defaults:
+    timeout: 60000
+    retries: 1
+
+apps:
+  - name: shop
+    url: https://shop.example.com
+    locale: en
+    environments:
+      staging: https://staging.shop.example.com
+    auth:
+      type: form-login
+      login_url: https://shop.example.com/login
+      credentials:
+        email: ${SHOP_USER_EMAIL}
+        password: ${SHOP_USER_PASSWORD}
+    screenshots:
+      on_failure: true
+      on_success: false
+      each_step: false
+    setup:
+      - Sign in with the test user
+    payment_test_mode: false
+    rules:
+      - id: checkout-with-card
+        name: Checkout with a card
+        severity: critical
+        timeout: 120000
+        schedule: &quot;0 7 * * 1-5&quot;   <span class="c"># weekdays at 07:00</span>
+        generate_test_data: true
+        steps:
+          - Open the product page for &quot;Blue Mug&quot;
+          - Click &quot;Add to cart&quot;
+          - Go to checkout and fill in the shipping details
+          - Pay with a card
+        validations:
+          - The order confirmation shows an order number
+
+      - id: search
+        name: Search finds a product
+        severity: medium
+        skip_setup: true
+        steps:
+          - Search for &quot;mug&quot;
+        validations:
+          - At least one result is a mug
+
+notifications:
+  slack:
+    webhook_url: ${SLACK_WEBHOOK_URL}
+    on_failure: true</code></pre></div>
+<nav class="pager" aria-label="Pages"><a class="prev" href="./"><span>Previous</span>Install and first test</a><a class="next" href="cli.html"><span>Next</span>CLI commands</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

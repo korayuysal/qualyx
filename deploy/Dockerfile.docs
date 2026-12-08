@@ -1,0 +1,7 @@
+# The docs site (docs/ in the repo, docs.qualyx.dev): static files served by Caddy on :8080, behind the server's Caddy.
+FROM caddy:2-alpine
+# The stock binary carries a file capability (to bind :80/:443), which no-new-privileges refuses to exec. :8080 needs
+# none, so drop it.
+RUN setcap -r /usr/bin/caddy
+COPY deploy/docs.Caddyfile /etc/caddy/Caddyfile
+COPY docs/ /srv/
