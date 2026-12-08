@@ -95,7 +95,9 @@ describe('workspace run limits on every way to start a run', () => {
         body: { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'qualyx.run_qa_test', arguments: brief } },
       }),
     );
-    expect(res.status).toBe(429);
+    // 200: MCP clients only show the agent JSON-RPC errors that come with HTTP 200.
+    expect(res.status).toBe(200);
+    expect(res.headers.get('retry-after')).toBe('60');
     expect(await res.json()).toMatchObject({
       jsonrpc: '2.0',
       id: 7,

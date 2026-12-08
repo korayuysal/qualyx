@@ -71,6 +71,10 @@ export const workspaces = pgTable('workspaces', {
   monthlyBudgetUsd: doublePrecision('monthly_budget_usd'),
 }, (table) => [
   check('workspaces_slug_format', sql`${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+  check(
+    'workspaces_limits_check',
+    sql`(${table.maxRunsPerDay} IS NULL OR ${table.maxRunsPerDay} >= 0) AND (${table.maxConcurrentRuns} IS NULL OR ${table.maxConcurrentRuns} >= 0) AND (${table.monthlyBudgetUsd} IS NULL OR ${table.monthlyBudgetUsd} >= 0)`,
+  ),
 ]);
 
 export const workspaceMembers = pgTable('workspace_members', {

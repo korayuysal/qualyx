@@ -130,6 +130,9 @@ describe('workspace API keys', () => {
     expect((await scenarioNames(bearer(revoked.key))).status).toBe(401);
     expect((await scenarioNames(bearer(expired.key))).status).toBe(401);
     expect((await scenarioNames(bearer(`qx_${'A'.repeat(43)}`))).status).toBe(401);
+    // A truncated or mangled key is refused too, not read as no key at all.
+    expect((await scenarioNames(bearer(revoked.key.slice(0, 20)))).status).toBe(401);
+    expect((await scenarioNames({ 'x-api-key': 'qx_abc' })).status).toBe(401);
 
     const events = await state.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.action, 'api_key.revoke'));
     expect(events).toHaveLength(1);
@@ -172,6 +175,10 @@ describe('workspace API keys', () => {
 
     for (let i = 1; i < 20; i++) await createKey('viewer');
     expect((await post({ name: 'one too many', role: 'viewer' })).status).toBe(409);
+
+    // Expired keys no longer count.
+    await state.db.update(schema.apiKeys).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.apiKeys.id, id));
+    expect((await post({ name: 'replacement', role: 'viewer' })).status).toBe(201);
   });
 
   it('keeps the server-wide key working as a platform admin', async () => {

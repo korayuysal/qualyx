@@ -70,7 +70,7 @@ export async function POST(request: Request) {
   }
 
   // A retried request (CI, a flaky network) with the same key gets the first run back, not a second paid run.
-  const idem = readIdempotencyKey(request, bodyRes.data);
+  const idem = readIdempotencyKey(request, bodyRes.data, access.apiKeyId ?? access.userId);
   if (idem instanceof NextResponse) return idem;
   if (idem) {
     const earlier = await previousRun(access.workspace.id, idem);
@@ -157,13 +157,13 @@ export async function POST(request: Request) {
       return { scenario, run };
     });
   } catch (err) {
-    if (err instanceof RunLimitError) return runLimitResponse(err);
-    // The same key sent twice at once: the other request made the run.
-    if (idem && isUniqueViolation(err)) {
+    // The same key sent twice at once: the other request made the run (and may have taken the last slot).
+    if (idem && (err instanceof RunLimitError || isUniqueViolation(err))) {
       const earlier = await previousRun(access.workspace.id, idem);
       if (earlier instanceof NextResponse) return earlier;
       if (earlier) return replay(earlier.runId);
     }
+    if (err instanceof RunLimitError) return runLimitResponse(err);
     throw err;
   }
   const { scenario, run } = created;

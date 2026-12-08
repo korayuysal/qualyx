@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { hashApiKey, looksLikeApiKey, schema, type WorkspaceRole } from '@qualyx/core';
+import { API_KEY_PREFIX, hashApiKey, looksLikeApiKey, schema, type WorkspaceRole } from '@qualyx/core';
 import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
 
 export interface ApiAuthResult {
@@ -54,8 +54,10 @@ export async function verifyApiOrSession(request: Request): Promise<ApiAuthResul
     ? authHeader.slice(7).trim()
     : (request.headers.get('x-api-key') || '').trim();
 
-  // A wrong, revoked or expired workspace key is refused outright, even next to a valid session cookie.
-  if (looksLikeApiKey(bearer)) return workspaceKeyIdentity(bearer);
+  // A wrong, malformed, revoked or expired workspace key is refused outright, even next to a valid session cookie.
+  if (bearer.startsWith(API_KEY_PREFIX)) {
+    return looksLikeApiKey(bearer) ? workspaceKeyIdentity(bearer) : { authorized: false, mode: 'none' };
+  }
 
   // The server-wide key (QUALYX_API_KEY) acts as a platform admin. Kept for existing setups; prefer workspace keys.
   if (configuredKey && bearer) {

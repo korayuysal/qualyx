@@ -171,7 +171,8 @@ export async function POST(request: Request) {
           data: { limit: err.refusal.code, retry_after_seconds: err.refusal.retryAfterSeconds },
         },
       },
-      { status: 429, headers: { 'Retry-After': String(err.refusal.retryAfterSeconds) } },
+      // 200: MCP clients treat other statuses as a transport failure and would not show the agent this error.
+      { status: 200, headers: { 'Retry-After': String(err.refusal.retryAfterSeconds) } },
     );
   }
 }

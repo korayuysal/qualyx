@@ -37,6 +37,24 @@ describe('Idempotency-Key on POST /api/v1/qa/runs', () => {
     expect(boss.sent).toHaveLength(1);
   });
 
+  it('gives a retry sent at the same moment the same run, even when it took the last slot', async () => {
+    await state.db.update(schema.workspaces).set({ maxConcurrentRuns: 1 });
+    const [a, b] = await Promise.all([
+      post(brief, { 'idempotency-key': 'same-moment' }),
+      post(brief, { 'idempotency-key': 'same-moment' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    expect((await a.json()).run_id).toBe((await b.json()).run_id);
+    expect(await state.db.select().from(schema.runs)).toHaveLength(1);
+  });
+
+  it('matches the same body in another key order', async () => {
+    const first = await post({ url: brief.url, task_description: brief.task_description }, { 'idempotency-key': 'k2' });
+    const again = await post({ task_description: brief.task_description, url: brief.url }, { 'idempotency-key': 'k2' });
+    expect(again.status).toBe(200);
+    expect((await again.json()).run_id).toBe((await first.json()).run_id);
+  });
+
   it('refuses the same key for a different request', async () => {
     await post(brief, { 'idempotency-key': 'k1' });
     const res = await post({ ...brief, task_description: 'Something else entirely' }, { 'idempotency-key': 'k1' });
