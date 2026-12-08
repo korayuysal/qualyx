@@ -35,7 +35,7 @@ is generated into `deploy/.env` on the first deploy that needs it: copy it to 1P
   Everyone else gets invite codes from the Workspace page.
 - Workspaces: everything belongs to one workspace; roles per workspace are admin, editor, runner, viewer.
 - API keys: workspace admins create them on the Workspace page (API keys section). Each key works only in its
-  workspace, with the role it was given; only its SHA-256 is stored and it is shown once. Revoke a leaked key there:
+  workspace, with the role it was given; only its HMAC-SHA-512 (keyed with the server secret) is stored and it is shown once. Revoke a leaked key there:
   it stops at once. The server-wide `QUALYX_API_KEY` still works as a platform-admin key (it can pick any workspace
   with the `X-Qualyx-Workspace` header); once clients use workspace keys, remove it from `deploy/.env`.
 
