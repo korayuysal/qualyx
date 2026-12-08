@@ -56,8 +56,8 @@ describe('Integration Credential Encryption & Masking', () => {
       smtp_port: 587,
       smtp_user: 'resend',
       smtp_pass: 're_SECRET_API_KEY',
-      from: 'qa@korayuysal.com',
-      to: ['founder@korayuysal.com'],
+      from: 'qa@qualyx.dev',
+      to: ['founder@qualyx.dev'],
     });
     expect(JSON.stringify(emailPreview)).not.toContain('re_SECRET_API_KEY');
     expect(emailPreview.smtp_host).toBe('smtp.resend.com');
@@ -66,8 +66,8 @@ describe('Integration Credential Encryption & Masking', () => {
       provider: 'cloudflare',
       cf_account_id: '0123456789abcdef0123456789abcdef',
       cf_api_token: 'CF_SECRET_EMAIL_TOKEN',
-      from: 'qa@korayuysal.com',
-      to: ['founder@korayuysal.com'],
+      from: 'qa@qualyx.dev',
+      to: ['founder@qualyx.dev'],
     });
     expect(JSON.stringify(cfPreview)).not.toContain('CF_SECRET_EMAIL_TOKEN');
     expect(cfPreview).toMatchObject({ provider: 'cloudflare', account_id: '0123456789abcdef0123456789abcdef' });

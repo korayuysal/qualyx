@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install and first test · Qualyx Guide</title>
+<meta name="description" content="Install the qualyx CLI, write a first plain-English browser test in qualyx.yml and run it.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/" aria-current="page">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Guide">
+    <h2>Guide</h2>
+    <ul><li><a href="./" aria-current="page">Install and first test</a><ul><li><a href="#requirements">Requirements</a></li><li><a href="#install">Install</a></li><li><a href="#first-test">Write a first test</a></li><li><a href="#run">Run it</a></li><li><a href="#next">Next steps</a></li></ul></li><li><a href="configuration.html">qualyx.yml reference</a></li><li><a href="cli.html">CLI commands</a></li><li><a href="reports.html">Reports and history</a></li><li><a href="schedules.html">Schedules</a></li><li><a href="notifications.html">Notifications and integrations</a></li><li><a href="self-hosting.html">Self-hosting</a></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>Install and first test</h1>
+<p class="lead">The <code>qualyx</code> CLI reads tests from <code>qualyx.yml</code> and runs each one in a real
+browser through Claude Code and Playwright. This page takes you from nothing to a first result.</p>
+
+<h2 id="requirements">Requirements</h2>
+<ul>
+  <li>Node.js 26 or later.</li>
+  <li>The Claude Code CLI, signed in or with <code>ANTHROPIC_API_KEY</code> set. Every test is a Claude Code
+  session, so runs use your Anthropic account.</li>
+  <li>A Playwright browser for Claude Code to drive.</li>
+</ul>
+<div class="code"><pre><code>npm install -g @anthropic-ai/claude-code
+npx playwright install chromium</code></pre></div>
+
+<h2 id="install">Install</h2>
+<div class="code"><pre><code>npm install -g qualyx
+qualyx --version</code></pre></div>
+<p>You can also add it to a project with <code>npm install -D qualyx</code> and call it as <code>npx qualyx</code>.</p>
+
+<h2 id="first-test">Write a first test</h2>
+<p>Create a starter file in your project root:</p>
+<div class="code"><pre><code>qualyx init</code></pre></div>
+<p>It writes <code>qualyx.yml</code> with two example rules. Replace them with something you know works on your
+site. A rule has an <code>id</code>, a <code>name</code>, the <code>steps</code> a user takes and the
+<code>validations</code> that must hold at the end:</p>
+<div class="code"><span class="label">qualyx.yml</span><pre><code>organization:
+  name: Acme
+
+apps:
+  - name: web
+    url: https://acme.example.com
+    environments:
+      staging: https://staging.acme.example.com
+    auth:
+      type: form-login
+      credentials:
+        email: ${TEST_USER_EMAIL}
+        password: ${TEST_USER_PASSWORD}
+    rules:
+      - id: sign-in
+        name: A user can sign in
+        severity: critical
+        steps:
+          - Open the login page
+          - Sign in with the test user
+        validations:
+          - The dashboard shows the user&#x27;s name
+          - No error message is shown</code></pre></div>
+<p>Write steps the way you would brief a tester: what to click or type, not how to find it. Keep secrets out of the
+file; <code>${VAR}</code> is replaced from the environment when the file is loaded.</p>
+<p>Check the file:</p>
+<div class="code"><pre><code>qualyx validate</code></pre></div>
+
+<h2 id="run">Run it</h2>
+<p>Preview what the browser agent will be told, without running anything:</p>
+<div class="code"><pre><code>qualyx run --rule sign-in --dry-run --verbose</code></pre></div>
+<p>Then run it for real:</p>
+<div class="code"><pre><code>export TEST_USER_EMAIL=qa@acme.example.com
+export TEST_USER_PASSWORD=...
+qualyx run --rule sign-in</code></pre></div>
+<p>Each test takes a minute or more. The exit code is <code>0</code> when every test passed and <code>1</code> when
+one failed or the config is invalid, so you can use it in CI as is. Add <code>--headed</code> to watch the browser,
+<code>--environment staging</code> to use the staging URL, and <code>--report</code> for an HTML report.</p>
+
+<div class="note"><p><strong>Each run costs tokens.</strong> Run one rule while you write it, and the full suite
+on deploys or a schedule. <code>--dry-run</code> is free.</p></div>
+
+<h2 id="next">Next steps</h2>
+<ul>
+  <li><a href="configuration.html">qualyx.yml reference</a>: logins, setup steps, environments, test data.</li>
+  <li><a href="schedules.html">Schedules</a>: run on a cron schedule or in GitHub Actions.</li>
+  <li><a href="notifications.html">Notifications</a>: Slack, Teams, email and Jira.</li>
+  <li><a href="../agents/">Agent skills</a>: let your coding agent write and run these tests.</li>
+</ul>
+<nav class="pager" aria-label="Pages"><a class="next" href="configuration.html"><span>Next</span>qualyx.yml reference</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

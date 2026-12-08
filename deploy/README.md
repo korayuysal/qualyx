@@ -3,14 +3,17 @@
 Production runs on the shared Hetzner server maskly-prod (with maskly, Lecture Studio and CommMaster) as the
 compose project `qualyx` in `/opt/qualyx`: `web` (Next.js), `worker` (pg-boss + Playwright + Claude CLI), its own
 Postgres `db`, and a nightly `backup`. The server's Caddy (maskly repo, `infra/Caddyfile`) serves
-`https://qualyx.korayuysal.com` and proxies to `qualyx-web`. pg-boss uses the same Postgres; no separate queue.
+`https://app.qualyx.dev` (`DOMAIN`) and proxies to `qualyx-web`. pg-boss uses the same Postgres; no separate queue.
+The `docs` service serves the docs site (`docs/`) at `docs.qualyx.dev`; it ships with every deploy.
 
 ## Continuous deployment
 
 `.github/workflows/deploy.yml`: every merge to main is tested, shipped to `/opt/qualyx` (rsync), and
 `deploy/scripts/deploy.sh` runs on the server: database dump (a failed dump stops the deploy), new migrations, rebuild,
 restart; then a health check. Rollback: Actions -> Deploy -> Run workflow, and enter an older commit. Migrations only go
-forward: to undo one, restore a dump from `/opt/qualyx/backups`.
+forward: to undo one, restore the pre-deploy dump from `/opt/qualyx/backups`
+(`$C exec -T db pg_restore -U qualyx -d qualyx --clean --if-exists < backups/predeploy-<date>.dump`, web and worker
+stopped).
 
 ## Migrations
 
@@ -26,8 +29,8 @@ is generated into `deploy/.env` on the first deploy that needs it: copy it to 1P
 ## Server setup (once, done 2026-10-12)
 
 - `deploy/.env` (`chmod 600`, copy in 1Password: `qualyx-prod-env`), see `.env.example`.
-- DNS `qualyx.korayuysal.com` -> the server, DNS only; site block in the maskly repo's `infra/Caddyfile`.
-- CD secrets: `software-factory/infra/cd/setup-deploy-secrets.sh korayuysal/qualyx root@91.98.196.67 https://qualyx.korayuysal.com/login`.
+- DNS and Caddy: see [Domain](#domain-appqualyxdev).
+- CD secrets: `software-factory/infra/cd/setup-deploy-secrets.sh korayuysal/qualyx root@91.98.196.67 https://app.qualyx.dev/login`.
 - First user: register at `/register` with an invite code into the Default workspace, then make them a platform
   admin (can create workspaces and open all of them). On the server:
   `docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec db psql -U qualyx -c "insert into invite_codes (code, workspace_id, role) values ('<code>', '00000000-0000-4000-8000-000000000001', 'admin')"`
@@ -88,3 +91,119 @@ $C exec db psql -U qualyx          # SQL
 ```
 
 Limits so qualyx cannot starve the other apps: worker 2 CPUs / 3 GB, web 768 MB, db 512 MB.
+
+## Backups
+
+The `backup` service (`Dockerfile.backup`, `scripts/backup.sh`) runs once a day: `pg_dump`, encrypted with
+AES-256 (`openssl enc`, key from `BACKUP_PASSPHRASE`), kept 14 days in the `backups` volume and copied to the
+Cloudflare R2 bucket in `S3_BUCKET` (rclone). Without the four `S3_*` settings it still backs up locally and logs
+`skipping off-site upload` every night. Without `BACKUP_PASSPHRASE` it refuses to run. A failure logs
+`BACKUP FAILED` and pings `BACKUP_HEARTBEAT_URL/fail`; the next try is 24 hours later. Run one now:
+`$C exec backup backup.sh`. Old objects in R2 are removed by the bucket's lifecycle rule (below), not by the script.
+
+`BACKUP_PASSPHRASE` is the only key: keep it in 1Password (`qualyx-prod-env`). Without it no backup can be read.
+
+R2 setup (once): Cloudflare -> R2 -> create bucket `qualyx-backups` (location hint: Europe); Settings -> Object
+lifecycle rules -> delete objects after 30 days. R2 -> Manage API tokens -> create a token with Object Read & Write
+on that bucket only. Put the account endpoint (`https://<account id>.r2.cloudflarestorage.com`), bucket, access key
+ID and secret into `deploy/.env`, then `$C up -d backup`.
+
+### Restore drill (every quarter, and after changing backups)
+
+Restores the newest R2 backup into a scratch database next to the live one, checks it, and drops it.
+
+```bash
+cd /opt/qualyx
+C="docker compose --env-file deploy/.env -f deploy/docker-compose.yml"
+$C exec db createdb -U qualyx qualyx_restore_drill
+$C run --rm --entrypoint restore.sh backup latest qualyx_restore_drill   # or a local file: /backups/qualyx-....dump.enc
+for db in qualyx qualyx_restore_drill; do
+  $C exec db psql -U qualyx -d $db -tAc "select (select count(*) from runs), (select max(started_at) from runs), (select count(*) from audit_events)"
+done   # the drill's numbers match the live ones up to the backup time
+$C exec db dropdb -U qualyx qualyx_restore_drill
+```
+
+Note the date in the drill log. If it fails, fix backups before anything else.
+
+Real restore after losing the server: set up the server as above with `deploy/.env` from 1Password, run
+`deploy/scripts/deploy.sh` once (creates the database, the `qualyx_app` login and the containers), then
+`$C stop web worker`,
+`$C run --rm -e RESTORE_INTO_LIVE=yes --entrypoint restore.sh backup latest qualyx`, and `$C start web worker`.
+`restore.sh` refuses to overwrite the live database without `RESTORE_INTO_LIVE=yes`.
+
+## Monitoring
+
+Three checks, all alerting by email and Telegram:
+
+1. **Worker heartbeat (dead-man's switch).** healthchecks.io (free): create a check `qualyx-worker`, period 1 minute,
+   grace 5 minutes. Put its ping URL in `deploy/.env` as `HEARTBEAT_URL` and `$C up -d worker`. The worker GETs it
+   every minute while it is healthy (database answers and its per-minute schedule tick ran in the last 3 minutes).
+   If the worker dies, hangs or loses the database, the pings stop and healthchecks.io alerts.
+2. **Backups.** A second check `qualyx-backup`, period 1 day, grace 2 hours; its URL in `BACKUP_HEARTBEAT_URL`,
+   then `$C up -d backup`. A failed backup alerts at once (`/fail`), a missing one after the grace time.
+3. **Uptime.** UptimeRobot or Better Stack (free): a keyword monitor on `https://app.qualyx.dev/api/health`, every
+   5 minutes, alert when the keyword `"status":"ok"` is missing. `/api/health` is public and holds no secrets:
+   `503` with `db: disconnected` when the database is down; `200` with `status: degraded` and `queue.status`
+   `stalled` (no worker tick for 3 minutes) or `unknown` when the queue is not being worked; else `status: ok`, the
+   last tick time and the number of waiting and active runs.
+
+Alerts: in healthchecks.io, Integrations -> Email (on by default) and Telegram (follow the link to the bot, then
+pick the chat). In UptimeRobot, My Settings -> Alert contacts -> add email and Telegram, and attach them to the monitor.
+
+## Domain: app.qualyx.dev
+
+Everything runs on this server behind its Caddy:
+
+| Host | Serves |
+|------|--------|
+| `app.qualyx.dev` | the app (`DOMAIN` in `deploy/.env`), container `qualyx-web` |
+| `docs.qualyx.dev` | the docs site, container `qualyx-docs` |
+| `qualyx.dev`, `www.qualyx.dev` | permanent redirect to `docs.qualyx.dev` (its front page is the landing page) |
+| `qualyx.korayuysal.com` | permanent redirect to `app.qualyx.dev` |
+
+Steps for the owner:
+
+1. **Cloudflare DNS** (zone `qualyx.dev`):
+
+   | Type  | Name   | Content                          | Proxy status |
+   |-------|--------|----------------------------------|--------------|
+   | A     | `app`  | `91.98.196.67`                   | DNS only     |
+   | A     | `docs` | `91.98.196.67`                   | DNS only     |
+   | A     | `@`    | `91.98.196.67`                   | DNS only     |
+   | A     | `www`  | `91.98.196.67`                   | DNS only     |
+
+   Add matching AAAA records with the server's IPv6 if Caddy listens on it.
+
+   DNS only (grey cloud) for `app`: Caddy gets its own Let's Encrypt certificate and sets the client IP that the
+   audit log records (right-most `X-Forwarded-For`). Proxied (orange cloud) would make every audit entry show a
+   Cloudflare IP unless Caddy is taught to trust Cloudflare's ranges, add a second TLS hop (needs SSL mode
+   "Full (strict)"), and cut the live run stream (server-sent events) at Cloudflare's 100-second timeout.
+   DNS only for the other names too, so Caddy can get their certificates the same way.
+2. **Caddy** (maskly repo, `infra/Caddyfile`): replace the qualyx site block with these, then reload Caddy:
+
+   ```caddyfile
+   app.qualyx.dev {
+   	encode zstd gzip
+   	reverse_proxy qualyx-web:3000
+   }
+
+   docs.qualyx.dev {
+   	reverse_proxy qualyx-docs:8080
+   }
+
+   qualyx.dev, www.qualyx.dev {
+   	redir https://docs.qualyx.dev{uri} permanent
+   }
+
+   qualyx.korayuysal.com {
+   	redir https://app.qualyx.dev{uri} permanent
+   }
+   ```
+
+   Keep the `qualyx.korayuysal.com` DNS record while the redirect is wanted (some months), then delete both.
+3. **This server:** `DOMAIN=app.qualyx.dev` in `/opt/qualyx/deploy/.env` (and in 1Password), then
+   `$C up -d web worker`. Everyone signs in again (cookies belong to the old host).
+4. **Elsewhere:** GitHub repo variable `HEALTH_URL` -> `https://app.qualyx.dev/login` (or rerun
+   `setup-deploy-secrets.sh` as above); with SSO, register `https://app.qualyx.dev/api/auth/callback/oidc` at the
+   provider; uptime monitor on the new URL; webhooks or bookmarks that point at the old host keep working through
+   the redirect only for GET requests, so update API clients and MCP configs to the new host.

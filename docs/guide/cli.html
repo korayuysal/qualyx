@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI commands · Qualyx Guide</title>
+<meta name="description" content="The qualyx commands and their options: init, validate, list, run, report, history, schedule, feature-verify and agent install.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/" aria-current="page">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Guide">
+    <h2>Guide</h2>
+    <ul><li><a href="./">Install and first test</a></li><li><a href="configuration.html">qualyx.yml reference</a></li><li><a href="cli.html" aria-current="page">CLI commands</a><ul><li><a href="#init">init</a></li><li><a href="#validate">validate</a></li><li><a href="#list">list</a></li><li><a href="#run">run</a></li><li><a href="#report">report</a></li><li><a href="#history">history</a></li><li><a href="#schedule">schedule</a></li><li><a href="#feature-verify">feature-verify</a></li><li><a href="#agent">agent install</a></li></ul></li><li><a href="reports.html">Reports and history</a></li><li><a href="schedules.html">Schedules</a></li><li><a href="notifications.html">Notifications and integrations</a></li><li><a href="self-hosting.html">Self-hosting</a></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>CLI commands</h1>
+<p class="lead">Every <code>qualyx</code> command and option. Commands that read the config take
+<code>-c, --config &lt;path&gt;</code>; without it they look for <code>qualyx.yml</code> in the current directory.</p>
+
+<h2 id="init">qualyx init</h2>
+<p>Writes a starter <code>qualyx.yml</code> with example rules and commented-out options.</p>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>-p, --path &lt;path&gt;</code></td><td>Where to write the file. Default <code>qualyx.yml</code>.</td></tr>
+  <tr><td><code>-f, --force</code></td><td>Overwrite an existing file.</td></tr>
+</table></div>
+
+<h2 id="validate">qualyx validate</h2>
+<p>Checks the YAML, every field, and that app names and rule ids are unique. Lists environment variables that
+are not set.</p>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>-c, --config &lt;path&gt;</code></td><td>Config file to check.</td></tr>
+  <tr><td><code>-s, --strict</code></td><td>Treat warnings, such as unset variables, as errors.</td></tr>
+</table></div>
+
+<h2 id="list">qualyx list [apps|rules]</h2>
+<p>Shows the apps and rules in the config; <code>apps</code> or <code>rules</code> shows only those.</p>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>-c, --config &lt;path&gt;</code></td><td>Config file.</td></tr>
+  <tr><td><code>-f, --format &lt;format&gt;</code></td><td><code>table</code> (default) or <code>json</code>.</td></tr>
+</table></div>
+
+<h2 id="run">qualyx run</h2>
+<p>Runs the tests. Without filters it runs every rule of every app. It exits with <code>1</code> when a test
+fails or the config is invalid, and <code>0</code> otherwise. After the run it saves the result to the
+<a href="reports.html#history">history</a> and sends <a href="notifications.html">notifications</a>.</p>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>-c, --config &lt;path&gt;</code></td><td>Config file.</td></tr>
+  <tr><td><code>-a, --app &lt;name&gt;</code></td><td>Only this app.</td></tr>
+  <tr><td><code>-r, --rule &lt;id&gt;</code></td><td>Only this rule.</td></tr>
+  <tr><td><code>-e, --environment &lt;name&gt;</code></td><td>Use the URL of this entry in the app's <code>environments</code>.</td></tr>
+  <tr><td><code>--dry-run</code></td><td>Show which tests would run, without running them. Add <code>--verbose</code> to see each prompt.</td></tr>
+  <tr><td><code>--headed</code></td><td>Show the browser window.</td></tr>
+  <tr><td><code>-v, --verbose</code></td><td>Show detailed output.</td></tr>
+  <tr><td><code>--retries &lt;n&gt;</code></td><td>Overrides <code>defaults.retries</code>.</td></tr>
+  <tr><td><code>--timeout &lt;ms&gt;</code></td><td>Time limit per test, overriding the config.</td></tr>
+  <tr><td><code>--parallel</code></td><td>Run tests at the same time. Setup steps still run first, one app at a time.</td></tr>
+  <tr><td><code>--max-parallel &lt;n&gt;</code></td><td>How many at once with <code>--parallel</code>. Default 3.</td></tr>
+  <tr><td><code>--collect-metrics</code></td><td>Record page load time, DOM content loaded, first and largest contentful paint, request count and transfer size.</td></tr>
+  <tr><td><code>--report</code></td><td>Write an HTML report.</td></tr>
+  <tr><td><code>--report-dir &lt;path&gt;</code></td><td>Where to write it. Default <code>./qualyx-reports</code>.</td></tr>
+  <tr><td><code>--no-save</code></td><td>Do not save the result to the history.</td></tr>
+</table></div>
+<div class="code"><pre><code>qualyx run --rule checkout-with-card --environment staging --report
+qualyx run --app shop --parallel --max-parallel 4</code></pre></div>
+
+<h2 id="report">qualyx report</h2>
+<p>Writes an HTML report of the last run in the history, or of a given run.</p>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>-o, --output &lt;path&gt;</code></td><td>Directory for the report. Default <code>./qualyx-reports</code>.</td></tr>
+  <tr><td><code>--run-id &lt;id&gt;</code></td><td>The full id of a run, from <code>qualyx history --format json</code>, instead of the last one.</td></tr>
+  <tr><td><code>-c, --config &lt;path&gt;</code></td><td>Config file, read for the organization name.</td></tr>
+</table></div>
+
+<h2 id="history">qualyx history</h2>
+<p>Lists past runs, newest first.</p>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>-l, --limit &lt;n&gt;</code></td><td>How many runs. Default 10.</td></tr>
+  <tr><td><code>--failed</code></td><td>Only runs with a failed test.</td></tr>
+  <tr><td><code>-f, --format &lt;format&gt;</code></td><td><code>table</code> (default) or <code>json</code>, which includes every step and check.</td></tr>
+</table></div>
+
+<h2 id="schedule">qualyx schedule</h2>
+<p>Works with the rules that have a <code>schedule</code>. See <a href="schedules.html">Schedules</a>.</p>
+<div class="table"><table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>schedule list</code></td><td>Lists scheduled rules. Takes <code>-c</code> and <code>-f table|json</code>.</td></tr>
+  <tr><td><code>schedule cron</code></td><td>Prints crontab lines. <code>-o, --output &lt;path&gt;</code> writes them to a file; <code>-p, --project-path &lt;path&gt;</code> sets the directory the lines <code>cd</code> into.</td></tr>
+  <tr><td><code>schedule github</code></td><td>Prints a GitHub Actions workflow. <code>-o, --output &lt;path&gt;</code> writes it to a file.</td></tr>
+</table></div>
+
+<h2 id="feature-verify">qualyx feature-verify</h2>
+<p>Checks a page against a Jira ticket's acceptance criteria, a Figma design, or both, without a
+<code>qualyx.yml</code>. It exits with <code>1</code> when the check fails.</p>
+<div class="table"><table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>-u, --url &lt;url&gt;</code></td><td>Required. The page to check.</td></tr>
+  <tr><td><code>-j, --jira &lt;key-or-url&gt;</code></td><td>A Jira issue, such as <code>PROJ-123</code>.</td></tr>
+  <tr><td><code>-f, --figma &lt;url&gt;</code></td><td>A Figma URL with a <code>node-id</code>.</td></tr>
+  <tr><td><code>--headed</code></td><td>Show the browser window.</td></tr>
+  <tr><td><code>-v, --verbose</code></td><td>Show more detail.</td></tr>
+  <tr><td><code>--dry-run</code></td><td>Fetch the ticket or design and show what would be checked, without running.</td></tr>
+  <tr><td><code>--timeout &lt;ms&gt;</code></td><td>Time limit. Default 120000.</td></tr>
+</table></div>
+<p>At least one of <code>--jira</code> and <code>--figma</code> is required. Jira needs <code>JIRA_BASE_URL</code>,
+<code>JIRA_EMAIL</code> and <code>JIRA_API_TOKEN</code>; Figma needs <code>FIGMA_TOKEN</code>.</p>
+<div class="code"><pre><code>qualyx feature-verify --url https://staging.acme.example.com/billing --jira PROJ-123</code></pre></div>
+
+<h2 id="agent">qualyx agent install</h2>
+<p>Adds a skill that teaches coding agents to write and run Qualyx tests. See
+<a href="../agents/">Agent skills</a>.</p>
+<nav class="pager" aria-label="Pages"><a class="prev" href="configuration.html"><span>Previous</span>qualyx.yml reference</a><a class="next" href="reports.html"><span>Next</span>Reports and history</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

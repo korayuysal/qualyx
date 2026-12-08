@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reports and history · Qualyx Guide</title>
+<meta name="description" content="Read Qualyx results: console output, HTML reports, the local run history and JSON output.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/" aria-current="page">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Guide">
+    <h2>Guide</h2>
+    <ul><li><a href="./">Install and first test</a></li><li><a href="configuration.html">qualyx.yml reference</a></li><li><a href="cli.html">CLI commands</a></li><li><a href="reports.html" aria-current="page">Reports and history</a><ul><li><a href="#console">Console output</a></li><li><a href="#html">HTML report</a></li><li><a href="#history">History</a></li><li><a href="#json">Results as JSON</a></li></ul></li><li><a href="schedules.html">Schedules</a></li><li><a href="notifications.html">Notifications and integrations</a></li><li><a href="self-hosting.html">Self-hosting</a></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>Reports and history</h1>
+<p class="lead">Every run gives you a result per test: passed, failed or skipped, each step and check with its
+outcome, why a failure happened, and screenshots. You can read it in the terminal, as an HTML page, or as JSON.</p>
+
+<h2 id="console">Console output</h2>
+<p><code>qualyx run</code> prints one line per test as it finishes, then a summary. Add <code>--verbose</code> to
+see each test's steps and checks.</p>
+<div class="code"><pre><code>  ✓ shop / Search finds a product  MEDIUM  (48.2s)
+  ✗ shop / Checkout with a card  CRITICAL  (2m 11s)
+    Retried 2 time(s)
+    Error: The payment form did not appear after &quot;Go to checkout&quot;
+
+  Summary
+  ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─
+  Total:   2
+  Passed:  1
+  Failed:  1
+  Duration: 2m 59s
+  Pass Rate: 50.0%
+
+  ✗ 1 test failed</code></pre></div>
+<p>A failed test is tried again up to <code>retries</code> times (default 2). Each retry is told the previous
+error, and gets the failure screenshot and page markup when there is one, so it can try another way.</p>
+
+<h2 id="html">HTML report</h2>
+<p><code>qualyx run --report</code> writes an HTML page to <code>./qualyx-reports/</code> (change it with
+<code>--report-dir</code>). It shows the summary and, per test, the steps, the checks, the error, the retry count
+and the screenshot. To make one later from the history:</p>
+<div class="code"><pre><code>qualyx report                  <span class="c"># the last run</span>
+qualyx report --run-id &lt;id&gt;    <span class="c"># a given run, by its full id</span></code></pre></div>
+<p>Slack, Teams and email notifications link to the report when one was written.</p>
+
+<h2 id="history">History</h2>
+<p>Each run is saved to a SQLite file, <code>.qualyx/history.db</code>, in the directory you run from. Add
+<code>.qualyx/</code> to <code>.gitignore</code>. <code>--no-save</code> skips saving.</p>
+<div class="code"><pre><code>qualyx history                 <span class="c"># last 10 runs</span>
+qualyx history --failed --limit 20</code></pre></div>
+
+<h2 id="json">Results as JSON</h2>
+<p><code>qualyx history --format json</code> prints the full results. For each entry in <code>results</code>,
+look at <code>status</code>, <code>error</code>, the <code>steps</code> and <code>validations</code> that failed, and
+<code>screenshot</code>, the path of the failure screenshot.</p>
+<div class="code"><pre><code>qualyx history --limit 1 --format json</code></pre></div>
+<p>When <code>generate_test_data</code> is on, each result also holds the <code>testData</code> the agent was given,
+so you can repeat a failure with the same people and cards.</p>
+<nav class="pager" aria-label="Pages"><a class="prev" href="cli.html"><span>Previous</span>CLI commands</a><a class="next" href="schedules.html"><span>Next</span>Schedules</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

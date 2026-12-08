@@ -192,9 +192,13 @@ export function buildClaudeArgs(mcpConfig: McpConfig): string[] {
  * Parse the test answer from Claude's text.
  * Claude may output additional text before/after the JSON, so we need to extract it.
  */
-function parseClaudeResponse(output: string): ClaudeResponse {
-  // Try to find JSON in the output
-  const jsonMatch = output.match(/\{[\s\S]*"status"[\s\S]*\}/);
+export function parseClaudeResponse(output: string): ClaudeResponse {
+  // From the first "{" to the last "}", if "status" is in between. indexOf, not a regex: the text comes from the
+  // agent, which reads untrusted pages, and a backtracking regex could take very long on a crafted answer.
+  const start = output.indexOf('{');
+  const end = output.lastIndexOf('}');
+  const candidate = start >= 0 && end > start ? output.slice(start, end + 1) : '';
+  const jsonMatch = candidate.includes('"status"') ? [candidate] : null;
 
   if (!jsonMatch) {
     // If no valid JSON found, treat it as a failure

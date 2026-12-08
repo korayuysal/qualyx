@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contact | Harbor &amp; Pine</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-page="contact">
+  <header class="site-header">
+    <a class="logo" href="index.html">Harbor &amp; Pine</a>
+    <nav aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="products.html">Shop</a>
+      <a href="contact.html">Contact</a>
+      <a href="login.html">Log in</a>
+      <a href="cart.html">Cart (<span id="cart-count">0</span>)</a>
+    </nav>
+  </header>
+  <main class="page">
+    <h1>Contact us</h1>
+    <p>Questions about an order? We answer within one working day.</p>
+    <form id="contact-form" class="narrow" novalidate>
+      <label>Name <input name="name" autocomplete="name"></label>
+      <p class="field-error" data-for="name"></p>
+      <label>Email <input name="email" type="email" autocomplete="email"></label>
+      <p class="field-error" data-for="email"></p>
+      <label>Message <textarea name="message" rows="5"></textarea></label>
+      <p class="field-error" data-for="message"></p>
+      <button class="button" type="submit">Send message</button>
+    </form>
+    <p id="contact-status" role="status"></p>
+  </main>
+  <footer class="site-footer">Harbor &amp; Pine, 12 Quay Street, Portland. Demo shop for the Qualyx benchmark.</footer>
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>

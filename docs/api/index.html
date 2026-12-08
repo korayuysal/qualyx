@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API &amp; MCP reference · Qualyx</title>
+<meta name="description" content="Start browser QA runs from CI or an AI agent, read results and screenshots, save flows that run on a schedule, and receive signed webhooks. REST API and MCP server.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+<style>
+#loading,.noscript{padding:calc(var(--h) + 48px) max(5vw,16px);color:var(--muted)}
+/* Scalar theme */
+:root{--scalar-custom-header-height:var(--h)}
+.light-mode,.dark-mode{
+  --scalar-font:"Instrument Sans",system-ui,sans-serif;
+  --scalar-font-code:"JetBrains Mono",ui-monospace,monospace;
+  --scalar-radius:8px;--scalar-radius-lg:12px;--scalar-radius-xl:14px}
+.light-mode{
+  --scalar-background-1:#fff;--scalar-background-2:#f7f6f4;--scalar-background-3:#efedea;
+  --scalar-color-1:#131416;--scalar-color-2:#45474b;--scalar-color-3:#76787d;
+  --scalar-color-accent:#e5482d;--scalar-background-accent:#fdeeea;--scalar-border-color:#e7e5e2;
+  --scalar-sidebar-background-1:#faf9f7;--scalar-sidebar-item-active-background:#fdeeea;
+  --scalar-sidebar-color-active:#c23a21}
+.dark-mode{
+  --scalar-background-1:#111214;--scalar-background-2:#18191c;--scalar-background-3:#212327;
+  --scalar-color-1:#f1efec;--scalar-color-2:#b9bbbf;--scalar-color-3:#85878c;
+  --scalar-color-accent:#ff5a36;--scalar-background-accent:#2a1712;--scalar-border-color:#26282c;
+  --scalar-sidebar-background-1:#0e0f11;--scalar-sidebar-item-active-background:#2a1712;
+  --scalar-sidebar-color-active:#ff8a6e}
+.scalar-app .section-header,.scalar-app h1{letter-spacing:-.015em}
+</style>
+</head>
+<body class="api">
+<a class="skip" href="#app">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/" aria-current="page">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div id="app"><p id="loading">Loading the API reference…</p></div>
+<noscript><p class="noscript">This page needs JavaScript. The raw spec is at <a href="../openapi.yaml">openapi.yaml</a>.</p></noscript>
+<script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.83.0/dist/browser/standalone.js"></script>
+<script>
+{
+  Scalar.createApiReference('#app', {
+    url: '../openapi.yaml',
+    theme: 'none',
+    layout: 'modern',
+    withDefaultFonts: false,
+    showDeveloperTools: 'never',
+    agent: { disabled: true },
+    defaultHttpClient: { targetKey: 'shell', clientKey: 'curl' },
+    hiddenClients: { c: true, clojure: true, objc: true, ocaml: true, r: true, swift: true, kotlin: true },
+    metaData: { title: 'Qualyx API & MCP' },
+  });
+}
+</script>
+</body>
+</html>

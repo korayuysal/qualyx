@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qualyx: browser QA tests in plain English</title>
+<meta name="description" content="Qualyx is an open-source QA tool: describe a flow in plain English and it is tested in a real browser, on every deploy or on a schedule, with reports and alerts.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="./" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="guide/">Guide</a>
+    <a href="agents/">Agent skills</a>
+    <a href="api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<main id="main">
+<section class="hero"><div class="wrap">
+  <div class="intro">
+  <h1>Describe a flow in plain English. Qualyx <em>tests it</em> in a real browser.</h1>
+  <p>Qualyx is a QA tool. You write what a user does and what must be true afterwards; Claude Code walks through it
+  in a real browser with Playwright and tells you what passed, what failed and why, with screenshots.</p>
+  <p>Hand it your QA jobs: a smoke test on every deploy, a checkout check every morning, a quick look at a preview
+  link before you merge. Qualyx is open source, and when you host it yourself it runs on your own Anthropic API key.</p>
+  <div class="actions">
+    <a class="btn primary" href="guide/">Write your first test</a>
+    <a class="btn" href="api/">API reference</a>
+  </div>
+  </div>
+<div class="code"><span class="label">qualyx.yml</span><pre><code>apps:
+  - name: shop
+    url: https://shop.example.com
+    rules:
+      - id: guest-checkout
+        name: A guest can check out
+        severity: critical
+        steps:
+          - Add a product to the cart
+          - Check out as a guest
+        validations:
+          - An order number is shown</code></pre></div>
+</div></section>
+
+<section class="wrap points" aria-label="What you get">
+  <div>
+    <h2>Tests read like instructions</h2>
+    <p>No selectors to keep up to date. When a button moves or is renamed, the test still reads the same.</p>
+  </div>
+  <div>
+    <h2>Runs when you need it</h2>
+    <p>From your terminal, in CI on every deploy, on a cron schedule, or from the hosted app.</p>
+  </div>
+  <div>
+    <h2>Results you can act on</h2>
+    <p>Each step and check with its outcome, the reason for a failure, screenshots, and alerts in Slack, Teams,
+    email or Jira.</p>
+  </div>
+</section>
+
+<section class="wrap entries" aria-labelledby="ways">
+  <h2 id="ways">Three ways to use it</h2>
+  <div class="cards">
+    <a class="card" href="guide/">
+      <span class="k">qualyx run</span>
+      <h3>Guide</h3>
+      <p>Install the CLI, keep tests in <code>qualyx.yml</code> next to your code, run them locally, in CI or on a
+      schedule, and host the app yourself.</p>
+      <span class="go">Read the guide</span>
+    </a>
+    <a class="card" href="agents/">
+      <span class="k">qualyx agent install</span>
+      <h3>Agent skills</h3>
+      <p>Teach Claude Code, Codex, Cursor and other coding agents to write tests and check their own work in a
+      browser.</p>
+      <span class="go">Set up your agent</span>
+    </a>
+    <a class="card" href="api/">
+      <span class="k">POST /api/v1/qa/runs</span>
+      <h3>API &amp; MCP</h3>
+      <p>Start runs against any URL from CI or an AI agent, read results, save flows on a schedule and receive
+      signed webhooks.</p>
+      <span class="go">Open the reference</span>
+    </a>
+  </div>
+</section>
+</main>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+<script src="assets/site.js" defer></script>
+</body>
+</html>

@@ -41,7 +41,7 @@ const STARTER_EXAMPLES = [
   {
     label: 'Critical Uptime every 15m + SMS',
     brief:
-      'Check https://qualyx.korayuysal.com every 15 minutes: load the homepage, verify the login screen renders without HTTP 500 or JS errors, and notify via SMS and Teams on failure.',
+      'Check https://app.qualyx.dev every 15 minutes: load the homepage, verify the login screen renders without HTTP 500 or JS errors, and notify via SMS and Teams on failure.',
   },
 ];
 

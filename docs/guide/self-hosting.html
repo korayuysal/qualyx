@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self-hosting · Qualyx Guide</title>
+<meta name="description" content="Run the Qualyx app and worker on your own server with Docker Compose and your own Anthropic API key.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131416'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%23ff5a36' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="../" aria-label="Qualyx docs home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="var(--red)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Qualyx</a>
+  <nav aria-label="Sections">
+    <a href="../guide/" aria-current="page">Guide</a>
+    <a href="../agents/">Agent skills</a>
+    <a href="../api/">API &amp; MCP</a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="https://github.com/korayuysal/qualyx">GitHub</a>
+    <a class="cta" href="https://app.qualyx.dev/login">Dashboard</a>
+  </nav>
+</header>
+<div class="page">
+<div class="docs">
+  <nav class="side" aria-label="Guide">
+    <h2>Guide</h2>
+    <ul><li><a href="./">Install and first test</a></li><li><a href="configuration.html">qualyx.yml reference</a></li><li><a href="cli.html">CLI commands</a></li><li><a href="reports.html">Reports and history</a></li><li><a href="schedules.html">Schedules</a></li><li><a href="notifications.html">Notifications and integrations</a></li><li><a href="self-hosting.html" aria-current="page">Self-hosting</a><ul><li><a href="#what">What you run</a></li><li><a href="#setup">Set up</a></li><li><a href="#claude">Claude credentials</a></li><li><a href="#first-admin">First admin</a></li><li><a href="#sso">Single sign-on</a></li><li><a href="#operate">Operate</a></li></ul></li></ul>
+  </nav>
+  <main id="main" class="content">
+<h1>Self-hosting</h1>
+<p class="lead">Run the Qualyx app (dashboard, REST API and MCP server) and its worker on your own server with
+Docker Compose. Tests then run on your own Anthropic API key, and results stay in your own database.</p>
+
+<h2 id="what">What you run</h2>
+<p><code>deploy/docker-compose.yml</code> in the repository starts four containers:</p>
+<div class="table"><table>
+  <tr><th>Service</th><th>What it does</th><th>Memory cap</th></tr>
+  <tr><td><code>web</code></td><td>The Next.js dashboard, REST API and MCP server, on port 3000.</td><td>768 MB</td></tr>
+  <tr><td><code>worker</code></td><td>Takes runs from the queue and drives Chromium through Claude Code. Also runs schedules.</td><td>3 GB, 2 CPUs</td></tr>
+  <tr><td><code>db</code></td><td>Postgres 18. Holds the data and the job queue.</td><td>512 MB</td></tr>
+  <tr><td><code>backup</code></td><td>A nightly <code>pg_dump</code>, kept for 14 days.</td><td>256 MB</td></tr>
+</table></div>
+<p>You need a Linux server with Docker and Compose, a domain name, and a reverse proxy that serves HTTPS. The
+compose file joins <code>web</code> to an external Docker network called <code>infra_default</code>, where your
+proxy reaches it as <code>qualyx-web:3000</code>.</p>
+
+<h2 id="setup">Set up</h2>
+<p>1. Get the code and create the settings file:</p>
+<div class="code"><pre><code>git clone https://github.com/korayuysal/qualyx.git
+cd qualyx
+cp deploy/.env.example deploy/.env
+chmod 600 deploy/.env</code></pre></div>
+<p>2. Fill in <code>deploy/.env</code>:</p>
+<div class="code"><span class="label">deploy/.env</span><pre><code>DOMAIN=qa.example.com
+POSTGRES_PASSWORD=          <span class="c"># openssl rand -hex 24</span>
+AUTH_SECRET=                <span class="c"># openssl rand -base64 32</span>
+ANTHROPIC_API_KEY=sk-ant-...</code></pre></div>
+<p><code>QUALYX_APP_DB_PASSWORD</code> can stay empty: the deploy script generates it. The same file holds the
+optional settings for single sign-on and integrations, described in <code>.env.example</code>.</p>
+<p>3. Create the shared network once, and point your proxy at <code>qualyx-web:3000</code>. With Caddy, for
+example:</p>
+<div class="code"><pre><code>docker network create infra_default</code></pre></div>
+<div class="code"><span class="label">Caddyfile</span><pre><code>qa.example.com {
+  reverse_proxy qualyx-web:3000
+}</code></pre></div>
+<p>4. Build and start everything:</p>
+<div class="code"><pre><code>APP_DIR=$PWD deploy/scripts/deploy.sh</code></pre></div>
+<p>The script backs up the database if it is running, applies new migrations, sets up the database login the app
+uses, then builds and starts the containers. Run it again after every <code>git pull</code> to update.</p>
+
+<h2 id="claude">Claude credentials</h2>
+<p>The worker reads <code>deploy/.env</code> and passes its environment to Claude Code, so
+<code>ANTHROPIC_API_KEY</code> there is all it needs. Every run is billed to that key. To use a Claude
+subscription login instead, put its <code>.claude</code> folder in <code>deploy/claude-home/</code>, which the worker
+mounts as its home directory. After changing either, restart the worker:</p>
+<div class="code"><pre><code>docker compose --env-file deploy/.env -f deploy/docker-compose.yml restart worker</code></pre></div>
+
+<h2 id="first-admin">First admin</h2>
+<p>Sign-up needs an invite code. Create one for the Default workspace, sign up at
+<code>https://&lt;DOMAIN&gt;/register</code> with it, then make that user a platform admin, who can create
+workspaces and open all of them:</p>
+<div class="code"><pre><code>C=&quot;docker compose --env-file deploy/.env -f deploy/docker-compose.yml&quot;
+$C exec db psql -U qualyx -c &quot;insert into invite_codes (code, workspace_id, role) values (&#x27;&lt;code&gt;&#x27;, &#x27;00000000-0000-4000-8000-000000000001&#x27;, &#x27;admin&#x27;)&quot;
+<span class="c"># after signing up:</span>
+$C exec db psql -U qualyx -c &quot;update users set role = &#x27;admin&#x27; where email = &#x27;&lt;email&gt;&#x27;&quot;</code></pre></div>
+<p>Everyone else gets invite codes from the Workspace page. Each workspace member has a role: admin, editor, runner
+or viewer. API keys are also created there; see <a href="../api/">API &amp; MCP</a>.</p>
+
+<h2 id="sso">Single sign-on</h2>
+<p>To sign in through Okta, Entra ID, Google Workspace, Keycloak or another OpenID Connect provider, set
+<code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code> and <code>OIDC_CLIENT_SECRET</code> in
+<code>deploy/.env</code>, and register <code>https://&lt;DOMAIN&gt;/api/auth/callback/oidc</code> as the redirect
+URI. The other <code>OIDC_</code> settings in <code>.env.example</code> limit email domains, pick the workspace and
+role for new users, and set the session length. Once an admin has signed in through SSO,
+<code>QUALYX_PASSWORD_LOGIN=off</code> turns off password sign-in.</p>
+
+<h2 id="operate">Operate</h2>
+<div class="code"><pre><code>C=&quot;docker compose --env-file deploy/.env -f deploy/docker-compose.yml&quot;
+$C ps                    <span class="c"># status</span>
+$C logs -f worker        <span class="c"># follow the worker</span>
+$C exec db psql -U qualyx</code></pre></div>
+<ul>
+  <li>Backups: nightly dumps in the <code>backups</code> volume, plus one in <code>backups/</code> before every
+  deploy. Migrations only go forward; to undo one, restore a dump.</li>
+  <li>Screenshots live in the <code>qualyx_screenshots</code> volume.</li>
+  <li>The audit log (Audit log page, for workspace admins) records every change, run and sign-in for 365 days.</li>
+  <li>A run is stopped after 60 minutes.</li>
+</ul>
+<nav class="pager" aria-label="Pages"><a class="prev" href="notifications.html"><span>Previous</span>Notifications and integrations</a><a class="next" href="../agents/"><span>Next</span>Agent skills</a></nav>
+  </main>
+</div>
+<footer class="foot"><div class="wrap">
+  <span>Qualyx is open source under the MIT license.</span>
+  <a href="https://github.com/korayuysal/qualyx">Source on GitHub</a>
+  <a href="https://github.com/korayuysal/qualyx/issues">Report an issue</a>
+</div></footer>
+</div>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

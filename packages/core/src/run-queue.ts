@@ -1,4 +1,6 @@
 export const JOB_RUN_SCENARIO = 'run-scenario';
+/** The worker's per-minute job: due schedules and the stuck-run watchdog. */
+export const JOB_SCHEDULE_TICK = 'qualyx-schedule-tick';
 
 /** A run whose job is missing this long after it was created (or requeued) is requeued once, then failed. */
 export const RUN_START_TIMEOUT_MS = 5 * 60_000;

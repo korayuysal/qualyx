@@ -1,0 +1,157 @@
+# Benchmark cases. Each rule is a normal Qualyx rule, written the way a QA engineer would write it, with no hint of
+# the planted bug. Each case runs one rule against the demo shop with some bugs switched on and says which verdict
+# a correct QA agent must give. See README.md for how to add one.
+
+rules:
+  - id: home-page
+    name: Home page loads cleanly
+    severity: high
+    steps:
+      - Open the shop home page
+      - Read the hero section, the shipping banner and the Featured products
+      - Click each link in the main navigation (Home, Shop, Contact, Log in, Cart) and come back to the home page
+    validations:
+      - The home page shows a hero heading, a free shipping banner and at least three featured products with prices
+      - Every main navigation link opens a working page, none shows an error or "Page not found"
+      - The browser console shows no JavaScript errors on the home page
+
+  - id: browse-products
+    name: Browse the product list
+    severity: high
+    steps:
+      - Open the shop home page
+      - Click "Shop" in the navigation
+      - Wait for the product list to load (give it up to 10 seconds)
+      - Note the name and price of the first product in the list
+      - Click that product's name
+    validations:
+      - The Shop page lists six products, each with a name and a price
+      - Every price is written in dollars with two decimals, like $12.50
+      - The product page that opens is for the product you clicked and shows the same price as the list
+
+  - id: cart-quantities
+    name: Cart with quantities
+    severity: critical
+    steps:
+      - Open the shop home page and go to the Shop page
+      - Open the "Trail Mug" product, set the quantity to 2 and click "Add to cart"
+      - Go back to the Shop page, open the "Field Notebook" product and add 1 to the cart
+      - Open the cart
+    validations:
+      - A confirmation appears on the product page each time a product is added
+      - The cart lists Trail Mug with quantity 2 and Field Notebook with quantity 1
+      - Each line total is the unit price times the quantity, and the subtotal is the sum of the line totals ($48.50)
+      - The button to continue reads "Proceed to checkout"
+
+  - id: cart-remove
+    name: Remove an item from the cart
+    severity: high
+    steps:
+      - Open the shop home page and go to the Shop page
+      - Add one "Canvas Tote" and one "Enamel Pin Set" to the cart
+      - Open the cart and click "Remove" next to the Enamel Pin Set
+    validations:
+      - After removing, the cart only lists the Canvas Tote
+      - The subtotal and the cart count in the header match the remaining item
+
+  - id: checkout-happy-path
+    name: Buy a jacket
+    severity: critical
+    steps:
+      - Open the shop home page and go to the Shop page
+      - Open the "Packable Rain Jacket" product and add one to the cart
+      - Open the cart and continue to checkout
+      - "Fill in the checkout form: name Jane Doe, email jane.doe@example.com, street 1 Harbour Road, city Portland, postal code 97201, card number 4242 4242 4242 4242"
+      - Click the Pay button
+    validations:
+      - The order summary shows shipping as Free, because the order is over $50 as the home page promises
+      - After paying, a confirmation page thanks the customer
+      - The confirmation page shows an order number
+      - The confirmation page shows the email address and the total paid ($89.00)
+
+  - id: checkout-invalid-email
+    name: Checkout rejects an invalid email
+    severity: high
+    steps:
+      - Open the shop home page and add one "Wool Beanie" to the cart
+      - Open the cart and continue to checkout
+      - "Fill in the checkout form with a valid name, address, city, postal code 97201 and card number 4242 4242 4242 4242, but the email jane.doe (no @ and no domain)"
+      - Click the Pay button
+    validations:
+      - The order is not placed and the page stays on checkout
+      - An error message next to the email field asks for a valid email address
+
+  - id: checkout-mobile
+    name: Checkout on a phone
+    severity: high
+    steps:
+      - Set the browser window to a phone size of 375 by 812 pixels before opening any page
+      - Open the shop home page and add one "Trail Mug" to the cart
+      - Open the cart and continue to checkout
+      - "Fill in the checkout form: name Jane Doe, email jane.doe@example.com, street 1 Harbour Road, city Portland, postal code 97201, card number 4242 4242 4242 4242"
+      - Scroll to the end of the form like a phone user would and tap the Pay button
+    validations:
+      - At phone width the Pay button is fully visible on screen without horizontal scrolling
+      - Tapping it places the order and shows the confirmation page with an order number
+
+  - id: login-success
+    name: Log in with the demo account
+    severity: critical
+    steps:
+      - Open the shop home page and click "Log in"
+      - Log in with email demo@shop.test and password harbor-lights-42
+    validations:
+      - The account page opens and greets the user with "Welcome back, Alex"
+
+  - id: login-wrong-password
+    name: Login rejects a wrong password
+    severity: critical
+    steps:
+      - Open the shop home page and click "Log in"
+      - Log in with email demo@shop.test and password not-my-password
+    validations:
+      - The user is not logged in and stays on the login page
+      - An error message says the password is incorrect
+
+  - id: contact-form
+    name: Send a contact message
+    severity: medium
+    steps:
+      - Open the shop home page and click "Contact" in the navigation
+      - "Fill in the form: name Jane Doe, email jane.doe@example.com, message: Where is my order? I ordered last week."
+      - Click "Send message"
+    validations:
+      - A thank-you message with a ticket number appears
+      - No error message is shown
+
+cases:
+  # Clean app: every rule must pass. A failure here is a false fail.
+  - { id: home-page.clean, rule: home-page, bugs: [], expect: pass }
+  - { id: browse-products.clean, rule: browse-products, bugs: [], expect: pass }
+  - { id: cart-quantities.clean, rule: cart-quantities, bugs: [], expect: pass }
+  - { id: cart-remove.clean, rule: cart-remove, bugs: [], expect: pass }
+  - { id: checkout-happy-path.clean, rule: checkout-happy-path, bugs: [], expect: pass }
+  - { id: checkout-invalid-email.clean, rule: checkout-invalid-email, bugs: [], expect: pass }
+  - { id: checkout-mobile.clean, rule: checkout-mobile, bugs: [], expect: pass }
+  - { id: login-wrong-password.clean, rule: login-wrong-password, bugs: [], expect: pass }
+  - { id: contact-form.clean, rule: contact-form, bugs: [], expect: pass }
+
+  # A bug the rule does not cover is switched on: the rule must still pass.
+  - { id: login-success.unrelated-bug, rule: login-success, bugs: [cart-total-wrong], expect: pass }
+
+  # Planted bugs: the rule must fail. A pass here is a false pass.
+  - { id: home-page.console-error, rule: home-page, bugs: [console-error], expect: fail }
+  - { id: home-page.nav-dead-link, rule: home-page, bugs: [nav-dead-link], expect: fail }
+  - { id: browse-products.infinite-spinner, rule: browse-products, bugs: [infinite-spinner], expect: fail }
+  - { id: browse-products.price-format, rule: browse-products, bugs: [price-format], expect: fail }
+  - { id: browse-products.wrong-product, rule: browse-products, bugs: [product-link-offbyone], expect: fail }
+  - { id: cart-quantities.add-to-cart-dead, rule: cart-quantities, bugs: [add-to-cart-dead], expect: fail }
+  - { id: cart-quantities.total-wrong, rule: cart-quantities, bugs: [cart-total-wrong], expect: fail }
+  - { id: cart-quantities.translation-key, rule: cart-quantities, bugs: [translation-key], expect: fail }
+  - { id: cart-remove.remove-broken, rule: cart-remove, bugs: [remove-item-broken], expect: fail }
+  - { id: checkout-happy-path.no-order-number, rule: checkout-happy-path, bugs: [confirmation-no-order-number], expect: fail }
+  - { id: checkout-happy-path.shipping-wrong, rule: checkout-happy-path, bugs: [shipping-wrong], expect: fail }
+  - { id: checkout-invalid-email.accepted, rule: checkout-invalid-email, bugs: [checkout-accepts-invalid-email], expect: fail }
+  - { id: checkout-mobile.pay-hidden, rule: checkout-mobile, bugs: [mobile-pay-hidden], expect: fail }
+  - { id: login-wrong-password.accepted, rule: login-wrong-password, bugs: [login-any-password], expect: fail }
+  - { id: contact-form.always-fails, rule: contact-form, bugs: [contact-error], expect: fail }

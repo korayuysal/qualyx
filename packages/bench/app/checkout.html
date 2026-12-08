@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout | Harbor &amp; Pine</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body data-page="checkout">
+  <header class="site-header">
+    <a class="logo" href="index.html">Harbor &amp; Pine</a>
+    <nav aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="products.html">Shop</a>
+      <a href="contact.html">Contact</a>
+      <a href="login.html">Log in</a>
+      <a href="cart.html">Cart (<span id="cart-count">0</span>)</a>
+    </nav>
+  </header>
+  <main class="page">
+    <h1>Checkout</h1>
+    <div class="checkout-layout">
+      <form id="checkout-form" class="checkout-card" novalidate>
+        <label>Full name <input name="name" autocomplete="name"></label>
+        <p class="field-error" data-for="name"></p>
+        <label>Email <input name="email" type="email" autocomplete="email"></label>
+        <p class="field-error" data-for="email"></p>
+        <label>Street address <input name="address" autocomplete="street-address"></label>
+        <p class="field-error" data-for="address"></p>
+        <label>City <input name="city" autocomplete="address-level2"></label>
+        <p class="field-error" data-for="city"></p>
+        <label>Postal code <input name="zip" inputmode="numeric" autocomplete="postal-code"></label>
+        <p class="field-error" data-for="zip"></p>
+        <label>Card number <input name="card" inputmode="numeric" autocomplete="cc-number" placeholder="4242 4242 4242 4242"></label>
+        <p class="field-error" data-for="card"></p>
+        <p class="hint">Demo shop: no money is charged. Any 16-digit number works.</p>
+        <div class="checkout-actions">
+          <button id="pay" class="button" type="submit">Pay</button>
+        </div>
+      </form>
+      <aside id="summary" class="summary" aria-label="Order summary"></aside>
+    </div>
+  </main>
+  <footer class="site-footer">Harbor &amp; Pine, 12 Quay Street, Portland. Demo shop for the Qualyx benchmark.</footer>
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>

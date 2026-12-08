@@ -1,0 +1,20 @@
+{
+  "name": "@qualyx/bench",
+  "version": "0.3.0",
+  "description": "Accuracy benchmark: runs Qualyx against a demo shop with planted bugs",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "bench": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@qualyx/core": "*",
+    "yaml": "^2.7.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26",
+    "typescript": "^5.7.3"
+  }
+}
