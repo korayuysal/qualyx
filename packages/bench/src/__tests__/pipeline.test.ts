@@ -8,10 +8,12 @@ import { main } from '../cli.js';
 import type { BenchReport } from '../runner.js';
 
 // Runs the whole benchmark through the real Executor with a fake `claude` on PATH. By default the fake fails a run
-// when the served app differs from the clean one. No network, no real Claude.
+// when the served app differs from the clean one. No network, no real Claude. Claude gets only an allowlisted
+// environment, so the fake reads its settings from fake.json next to itself.
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const { appendFileSync, readFileSync, writeFileSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
+const { dir, mode = 'oracle' } = JSON.parse(readFileSync(join(__dirname, 'fake.json'), 'utf-8'));
 if (process.argv.includes('--version')) {
   console.log('0.0.0 (fake claude)');
   process.exit(0);
@@ -19,9 +21,7 @@ if (process.argv.includes('--version')) {
 let prompt = '';
 process.stdin.on('data', (chunk) => (prompt += chunk));
 process.stdin.on('end', async () => {
-  const dir = process.env.FAKE_CLAUDE_DIR;
   appendFileSync(join(dir, 'prompts.log'), prompt + '\\n<<<END>>>\\n');
-  const mode = process.env.FAKE_CLAUDE_MODE || 'oracle';
   if (mode === 'crash') process.exit(3);
   const url = /\\*\\*URL:\\*\\* (\\S+)/.exec(prompt)[1];
   let status = 'passed';
@@ -38,8 +38,11 @@ process.stdin.on('end', async () => {
     writeFileSync(counter, String(n + 1));
     status = n % 2 === 0 ? 'passed' : 'failed';
   }
-  console.log('I checked the page. Result:');
-  console.log(JSON.stringify({ status, steps: [], validations: [], error: status === 'failed' ? 'Found a problem' : undefined }));
+  const answer = { status, steps: [], validations: [], error: status === 'failed' ? 'Found a problem' : undefined };
+  process.stdout.write(JSON.stringify({
+    type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01,
+    result: 'I checked the page. Result:\\n' + JSON.stringify(answer),
+  }));
 });
 `;
 
@@ -50,11 +53,13 @@ const quietIo = () => {
 
 let root: string;
 let fakeDir: string;
-const savedEnv = { PATH: process.env.PATH, FAKE_CLAUDE_DIR: process.env.FAKE_CLAUDE_DIR, FAKE_CLAUDE_MODE: process.env.FAKE_CLAUDE_MODE };
+const savedEnv = { PATH: process.env.PATH };
+let bin: string;
+const setFake = (mode?: string) => writeFileSync(join(bin, 'fake.json'), JSON.stringify({ dir: fakeDir, mode }));
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'qualyx-bench-pipeline-'));
-  const bin = join(root, 'bin');
+  bin = join(root, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'claude'), FAKE_CLAUDE);
   chmodSync(join(bin, 'claude'), 0o755);
@@ -63,12 +68,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   fakeDir = mkdtempSync(join(root, 'run-'));
-  process.env.FAKE_CLAUDE_DIR = fakeDir;
-  delete process.env.FAKE_CLAUDE_MODE;
-});
-
-afterEach(() => {
-  delete process.env.FAKE_CLAUDE_MODE;
+  setFake();
 });
 
 afterAll(() => {
@@ -133,11 +133,11 @@ describe('benchmark pipeline', () => {
     expect(report.score.falsePassRate).toBe(0);
     expect(report.score.falseFailRate).toBe(unrelated.length / clean);
     expect(report.score.flakyCases).toEqual([]);
-    expect(report.score.costUsd).toBeNull();
+    expect(report.score.costUsd).toBeCloseTo(cases.length * 0.01);
     expect(report.settings).toEqual({ repeat: 1, concurrency: 4, timeoutMs: 60_000, retries: 0 });
 
     expect(markdown).toContain('False-pass rate: 0.0%');
-    expect(markdown).toContain('Cost: not reported by this Qualyx version');
+    expect(markdown).toContain(`Cost: $${(cases.length * 0.01).toFixed(2)}`);
     expect(markdown).toContain(`| ${unrelated[0].id} | ${unrelated[0].bugs.join(', ')} | pass | 1 of 1 | Found a problem |`);
     expect(lines.some((l) => l.startsWith('Report: '))).toBe(true);
 
@@ -148,7 +148,7 @@ describe('benchmark pipeline', () => {
   }, 120_000);
 
   it('reports false passes when the agent passes a broken app', async () => {
-    process.env.FAKE_CLAUDE_MODE = 'always-pass';
+    setFake('always-pass');
     const outDir = join(fakeDir, 'out');
     const { io } = quietIo();
     const code = await main(['--yes', '--case', 'login-success.unrelated-bug,contact-form.always-fails', '--out', outDir], io);
@@ -163,7 +163,7 @@ describe('benchmark pipeline', () => {
   }, 60_000);
 
   it('finds flaky cases when the verdict changes across repeats', async () => {
-    process.env.FAKE_CLAUDE_MODE = 'alternate';
+    setFake('alternate');
     const outDir = join(fakeDir, 'out');
     const { io } = quietIo();
     const code = await main(['--yes', '--case', 'cart-remove.clean', '--repeat', '2', '--concurrency', '1', '--out', outDir], io);
@@ -176,7 +176,7 @@ describe('benchmark pipeline', () => {
   }, 60_000);
 
   it('counts a crashed run as an error and a fail', async () => {
-    process.env.FAKE_CLAUDE_MODE = 'crash';
+    setFake('crash');
     const outDir = join(fakeDir, 'out');
     const { io } = quietIo();
     const code = await main(['--yes', '--max-cases', '1', '--out', outDir], io);
