@@ -12,6 +12,10 @@ COPY packages/cli/package.json ./packages/cli/
 COPY packages/worker/package.json ./packages/worker/
 RUN --mount=type=cache,target=/root/.npm npm ci
 
+# Only what the worker runs: no test tools and no web app packages in the live image.
+FROM deps AS prod-deps
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev -w @qualyx/core -w @qualyx/worker
+
 FROM ${PW_IMAGE} AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
@@ -27,11 +31,11 @@ ENV NODE_ENV=production \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 
-# Install the Claude Code CLI once; pwuser comes from the Playwright base image.
-RUN npm install -g @anthropic-ai/claude-code
+# Install the Claude Code CLI once, and stop the build if it does not start; pwuser comes from the Playwright base image.
+RUN npm install -g @anthropic-ai/claude-code && claude --version
 
 COPY --from=build --chown=pwuser:pwuser /app/package.json /app/package-lock.json ./
-COPY --from=build --chown=pwuser:pwuser /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=pwuser:pwuser /app/node_modules ./node_modules
 COPY --from=build --chown=pwuser:pwuser /app/packages/core ./packages/core
 COPY --from=build --chown=pwuser:pwuser /app/packages/worker ./packages/worker
 

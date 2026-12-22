@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Runs on the server (CD calls it after shipping the tested code to /opt/qualyx):
-# dump the database, apply new migrations, then rebuild and restart everything.
+# build the images, dump the database, apply new migrations, then restart everything.
 set -euo pipefail
 cd "${APP_DIR:-/opt/qualyx}"
 test -f deploy/.env || { echo "deploy/.env is missing (copy in 1Password: qualyx-prod-env)"; exit 1; }
 mkdir -p deploy/claude-home backups
 C="docker compose --env-file deploy/.env -f deploy/docker-compose.yml"
 SQL="$C exec -T db psql -U qualyx -d qualyx -v ON_ERROR_STOP=1 -qtA"
+
+# First, so a failed build or download changes nothing. --pull: fresh base images, for their security fixes.
+$C build --pull
 
 if [ -n "$($C ps -q db)" ]; then  # a failed dump stops the deploy: migrations may change data
   $C exec -T db pg_dump -U qualyx -Fc qualyx > "backups/predeploy-$(date +%F-%H%M).dump"
@@ -35,6 +38,6 @@ APP_DB_PASSWORD=$(grep '^QUALYX_APP_DB_PASSWORD=' deploy/.env | tail -1 | cut -d
   | $C exec -T db psql -U qualyx -d qualyx -v ON_ERROR_STOP=1 -q -1
 echo "app role ok"
 
-$C up -d --build --wait --remove-orphans
+$C up -d --wait --remove-orphans
 docker image prune -f >/dev/null
 $C ps
