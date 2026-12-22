@@ -119,7 +119,7 @@ function validateConfig(config: unknown, filePath: string): QualyxConfig {
  * Format Zod validation errors for display.
  */
 function formatZodErrors(error: ZodError): string {
-  return error.errors
+  return error.issues
     .map((err) => {
       const path = err.path.length > 0 ? `  at "${err.path.join('.')}"` : '';
       return `  - ${err.message}${path}`;

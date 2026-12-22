@@ -57,7 +57,7 @@ sometimes. What the agent can reach is what an attacker can reach:
    reaches Postgres over a private network or WireGuard with a login that can only touch runs and results. Then a
    compromised worker loses one VM, not the shared server.
 5. **Give the worker its own database login** with only the tables it writes (runs, test_results,
-   notification_deliveries, pgboss), and its own key for stored integrations instead of `AUTH_SECRET`.
+   notification_deliveries, pgboss_v12), and its own key for stored integrations instead of `AUTH_SECRET`.
 6. **One container per run**, later: the worker starts a short-lived container (no database access, only the run's
    screenshot folder and the API key) and throws it away afterwards, so one run cannot leave anything for the next.
 7. **Per-run budget**: pass `--max-budget-usd` to Claude and stop runs over a workspace limit (the cost is stored now).

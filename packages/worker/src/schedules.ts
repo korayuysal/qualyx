@@ -1,24 +1,24 @@
-import type PgBoss from 'pg-boss';
-import cronParser from 'cron-parser';
+import type { Job, PgBoss } from 'pg-boss';
+import { CronExpressionParser } from 'cron-parser';
 import { and, eq, isNull, lte, or } from 'drizzle-orm';
 import { checkRunLimits, enqueueRunJob, getDb, recordAudit, schema } from '@qualyx/core';
-import { JOB_SCHEDULE_TICK } from './queue.js';
+import { ensurePeriodicQueue, JOB_SCHEDULE_TICK } from './queue.js';
 
 const TICK_CRON = '* * * * *';
 
 function computeNextRunAt(cronExpression: string, from: Date = new Date()): Date {
-  const interval = cronParser.parseExpression(cronExpression, { currentDate: from });
+  const interval = CronExpressionParser.parse(cronExpression, { currentDate: from });
   return interval.next().toDate();
 }
 
 export async function ensureScheduleTick(boss: PgBoss): Promise<void> {
-  await boss.createQueue(JOB_SCHEDULE_TICK);
+  await ensurePeriodicQueue(boss, JOB_SCHEDULE_TICK);
   await boss.schedule(JOB_SCHEDULE_TICK, TICK_CRON);
 }
 
 export async function handleScheduleTick(
   boss: PgBoss,
-  jobs: PgBoss.Job<object>[],
+  jobs: Job<object>[],
 ): Promise<void> {
   if (jobs.length === 0) return;
 

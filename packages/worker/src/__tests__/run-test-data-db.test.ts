@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
-import type PgBoss from 'pg-boss';
+import type { Job } from 'pg-boss';
 import { schema, encryptSecret, generateTestData, DEFAULT_WORKSPACE_ID, type QualyxConfig, type TestResult } from '@qualyx/core';
 
 // A real Postgres for the worker, and an Executor stand-in so no Claude process runs.
@@ -92,7 +92,7 @@ async function runScenario(values: Partial<typeof schema.scenarios.$inferInsert>
     .values({ workspaceId: DEFAULT_WORKSPACE_ID, name: 'Checkout', url: 'https://shop.example.com', prompt: 'Buy a shirt', ...values })
     .returning();
   const [run] = await testDb.insert(schema.runs).values({ workspaceId: scenario.workspaceId, scenarioId: scenario.id }).returning();
-  await handleRunScenario([{ id: run.id, data: { runId: run.id, scenarioId: scenario.id } } as PgBoss.Job<never>]);
+  await handleRunScenario([{ id: run.id, data: { runId: run.id, scenarioId: scenario.id } } as Job<never>]);
   return run.id;
 }
 

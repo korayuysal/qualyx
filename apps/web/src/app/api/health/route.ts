@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { sql } from 'drizzle-orm';
-import { JOB_RUN_SCENARIO, JOB_SCHEDULE_TICK } from '@qualyx/core';
+import { JOB_RUN_SCENARIO, JOB_SCHEDULE_TICK, QUEUE_SCHEMA } from '@qualyx/core';
 
 // Public (uptime monitors call it): no secrets, only up/down, a timestamp and job counts.
 
@@ -11,12 +11,13 @@ const MAX_TICK_AGE_MS = 3 * 60_000;
 type QueueRow = { last_tick: Date | string | null; waiting: number | string; active: number | string };
 
 async function queueState() {
+  const jobs = sql`${sql.identifier(QUEUE_SCHEMA)}.job`;
   try {
     const result = await db.execute(sql`
       select
-        (select max(completed_on) from pgboss.job where name = ${JOB_SCHEDULE_TICK} and state = 'completed') as last_tick,
-        (select count(*) from pgboss.job where name = ${JOB_RUN_SCENARIO} and state in ('created', 'retry')) as waiting,
-        (select count(*) from pgboss.job where name = ${JOB_RUN_SCENARIO} and state = 'active') as active
+        (select max(completed_on) from ${jobs} where name = ${JOB_SCHEDULE_TICK} and state = 'completed') as last_tick,
+        (select count(*) from ${jobs} where name = ${JOB_RUN_SCENARIO} and state in ('created', 'retry')) as waiting,
+        (select count(*) from ${jobs} where name = ${JOB_RUN_SCENARIO} and state = 'active') as active
     `);
     const row = (result as unknown as { rows: QueueRow[] }).rows[0];
     const lastTick = row.last_tick ? new Date(row.last_tick) : null;

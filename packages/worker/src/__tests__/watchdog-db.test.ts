@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
-import type PgBoss from 'pg-boss';
+import type { PgBoss } from 'pg-boss';
 import { schema, JOB_RUN_SCENARIO, DEFAULT_WORKSPACE_ID } from '@qualyx/core';
 
 // The watchdog reads and writes through @qualyx/core's getDb(): point it at a throwaway Postgres.

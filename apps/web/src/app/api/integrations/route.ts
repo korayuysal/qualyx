@@ -19,7 +19,7 @@ const CreateIntegrationSchema = z.object({
   enabled: z.boolean().default(true),
   isDefault: z.boolean().default(false),
   notifyOn: z.enum(['failure', 'always', 'success']).default('failure'),
-  config: z.record(z.unknown()),
+  config: z.record(z.string(), z.unknown()),
 });
 
 function serializeIntegration(row: typeof schema.integrations.$inferSelect) {

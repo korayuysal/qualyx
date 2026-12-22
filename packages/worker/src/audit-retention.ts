@@ -1,11 +1,12 @@
-import type PgBoss from 'pg-boss';
+import type { PgBoss } from 'pg-boss';
 import { getDb, pruneAuditEvents } from '@qualyx/core';
+import { ensurePeriodicQueue } from './queue.js';
 
 export const JOB_AUDIT_RETENTION = 'qualyx-audit-retention';
 const RETENTION_CRON = '30 3 * * *';
 
 export async function ensureAuditRetention(boss: PgBoss): Promise<void> {
-  await boss.createQueue(JOB_AUDIT_RETENTION);
+  await ensurePeriodicQueue(boss, JOB_AUDIT_RETENTION);
   await boss.schedule(JOB_AUDIT_RETENTION, RETENTION_CRON);
 }
 

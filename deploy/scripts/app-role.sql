@@ -31,25 +31,28 @@ BEGIN
 END $$;
 
 -- pg-boss manages its own schema (it creates tables per queue and migrates itself), so qualyx_app owns that one.
+-- "pgboss" holds pg-boss 10's old jobs; version 12 uses "pgboss_v12".
 CREATE SCHEMA IF NOT EXISTS pgboss;
 ALTER SCHEMA pgboss OWNER TO qualyx_app;
+CREATE SCHEMA IF NOT EXISTS pgboss_v12;
+ALTER SCHEMA pgboss_v12 OWNER TO qualyx_app;
 DO $$
 DECLARE
   r record;
 BEGIN
   FOR r IN
     SELECT c.oid::regclass AS name FROM pg_class c
-    WHERE c.relnamespace = 'pgboss'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+    WHERE c.relnamespace IN ('pgboss'::regnamespace, 'pgboss_v12'::regnamespace) AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i') AND c.relkind = 'S')
   LOOP
     EXECUTE format('ALTER TABLE %s OWNER TO qualyx_app', r.name);
   END LOOP;
-  FOR r IN SELECT p.oid::regprocedure AS name FROM pg_proc p WHERE p.pronamespace = 'pgboss'::regnamespace LOOP
+  FOR r IN SELECT p.oid::regprocedure AS name FROM pg_proc p WHERE p.pronamespace IN ('pgboss'::regnamespace, 'pgboss_v12'::regnamespace) LOOP
     EXECUTE format('ALTER ROUTINE %s OWNER TO qualyx_app', r.name);
   END LOOP;
   FOR r IN
     SELECT t.oid::regtype AS name FROM pg_type t
-    WHERE t.typnamespace = 'pgboss'::regnamespace AND t.typtype IN ('e', 'd', 'c') AND t.typrelid = 0
+    WHERE t.typnamespace IN ('pgboss'::regnamespace, 'pgboss_v12'::regnamespace) AND t.typtype IN ('e', 'd', 'c') AND t.typrelid = 0
   LOOP
     EXECUTE format('ALTER TYPE %s OWNER TO qualyx_app', r.name);
   END LOOP;

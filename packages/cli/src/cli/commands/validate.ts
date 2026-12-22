@@ -39,7 +39,7 @@ export async function runValidate(configPath?: string, options: ValidateOptions 
   } catch (error) {
     if (error instanceof ConfigLoadError) {
       const errors = error.validationErrors
-        ? error.validationErrors.errors.map((e) => {
+        ? error.validationErrors.issues.map((e) => {
             const path = e.path.length > 0 ? ` at "${e.path.join('.')}"` : '';
             return `${e.message}${path}`;
           })

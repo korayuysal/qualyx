@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
-import type PgBoss from 'pg-boss';
+import type { Job, PgBoss } from 'pg-boss';
 import { schema, DEFAULT_WORKSPACE_ID } from '@qualyx/core';
 
 let testDb: ReturnType<typeof drizzle<typeof schema>>;
@@ -55,7 +55,7 @@ describe('scheduled runs and workspace limits', () => {
   it('starts a due schedule when the workspace has room', async () => {
     await dueSchedule();
     const boss = fakeBoss();
-    await handleScheduleTick(boss as unknown as PgBoss, [{ id: 't' } as PgBoss.Job<object>]);
+    await handleScheduleTick(boss as unknown as PgBoss, [{ id: 't' } as Job<object>]);
 
     expect(await testDb.select().from(schema.runs)).toHaveLength(1);
     expect(boss.sent).toHaveLength(1);
@@ -65,7 +65,7 @@ describe('scheduled runs and workspace limits', () => {
     const schedule = await dueSchedule();
     await testDb.update(schema.workspaces).set({ maxRunsPerDay: 0 }).where(eq(schema.workspaces.id, WS));
     const boss = fakeBoss();
-    await handleScheduleTick(boss as unknown as PgBoss, [{ id: 't' } as PgBoss.Job<object>]);
+    await handleScheduleTick(boss as unknown as PgBoss, [{ id: 't' } as Job<object>]);
 
     expect(await testDb.select().from(schema.runs)).toHaveLength(0);
     expect(boss.sent).toHaveLength(0);

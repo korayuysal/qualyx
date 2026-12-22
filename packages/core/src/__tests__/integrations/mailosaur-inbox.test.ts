@@ -2,7 +2,9 @@ import { describe, it, expect, vi } from 'vitest';
 
 const serversGet = vi.fn();
 vi.mock('mailosaur', () => ({
-  default: vi.fn().mockImplementation(() => ({ servers: { get: serversGet }, messages: { create: vi.fn() } })),
+  default: vi.fn(function () {
+    return { servers: { get: serversGet }, messages: { create: vi.fn() } };
+  }),
 }));
 
 const { checkMailosaurServer } = await import('../../integrations/mailosaur.js');

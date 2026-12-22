@@ -1,6 +1,6 @@
-import PgBoss from 'pg-boss';
+import { PgBoss } from 'pg-boss';
 import { eq } from 'drizzle-orm';
-import { enqueueRunJob, pgSslConfig, pgDirectConnectionString, schema, type RunScenarioJobData } from '@qualyx/core';
+import { enqueueRunJob, pgSslConfig, pgDirectConnectionString, QUEUE_SCHEMA, schema, type RunScenarioJobData } from '@qualyx/core';
 import { db } from '@/lib/db';
 
 let bossPromise: Promise<PgBoss> | null = null;
@@ -10,9 +10,11 @@ export function getBoss(): Promise<PgBoss> {
     bossPromise = (async () => {
       const boss = new PgBoss({
         connectionString: pgDirectConnectionString(),
-        schema: 'pgboss',
+        schema: QUEUE_SCHEMA,
         ssl: pgSslConfig(),
       });
+      // Without a listener, a lost database connection would end the web process.
+      boss.on('error', (err) => console.error('[pg-boss error]', err));
       await boss.start();
       return boss;
     })();

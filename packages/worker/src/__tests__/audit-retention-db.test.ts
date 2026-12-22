@@ -39,9 +39,16 @@ describe('audit retention job', () => {
   });
 
   it('is scheduled once a day', async () => {
-    const boss = { createQueue: vi.fn(async () => undefined), schedule: vi.fn(async () => undefined) };
+    const boss = {
+      createQueue: vi.fn(async () => undefined),
+      updateQueue: vi.fn(async () => undefined),
+      schedule: vi.fn(async () => undefined),
+    };
     await ensureAuditRetention(boss as never);
-    expect(boss.createQueue).toHaveBeenCalledWith(JOB_AUDIT_RETENTION);
+    // Without retryLimit 0 pg-boss would retry a failed run twice.
+    const options = expect.objectContaining({ retryLimit: 0 });
+    expect(boss.createQueue).toHaveBeenCalledWith(JOB_AUDIT_RETENTION, options);
+    expect(boss.updateQueue).toHaveBeenCalledWith(JOB_AUDIT_RETENTION, options);
     expect(boss.schedule).toHaveBeenCalledWith(JOB_AUDIT_RETENTION, '30 3 * * *');
   });
 });
