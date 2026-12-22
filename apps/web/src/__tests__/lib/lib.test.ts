@@ -9,6 +9,13 @@ describe('cron helpers', () => {
     expect(validateCron('61 * * * *').valid).toBe(false);
   });
 
+  it('rejects random H values but not day names', () => {
+    for (const cron of ['H * * * *', 'H/15 * * * *', '0 H(0-5) * * *', '0,H * * * *', '0-H * * * *', '1H(0-9) * * * *']) {
+      expect(validateCron(cron).valid).toBe(false);
+    }
+    expect(validateCron('0 9 * * THU').valid).toBe(true);
+  });
+
   it('computes the next weekday run', () => {
     const friday = new Date('2026-12-04T10:00:00');
     expect(computeNextRunAt('0 9 * * 1-5', friday).getDay()).toBe(1);

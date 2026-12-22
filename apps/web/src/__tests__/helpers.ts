@@ -61,6 +61,8 @@ export const authModule = {
 /** In-memory pg-boss: records queued jobs instead of talking to Postgres. */
 export const boss = {
   queues: new Set<string>(),
+  /** Events the app listens to; not reset, because the app keeps one instance. */
+  listeners: new Set<string>(),
   sent: [] as Array<{ name: string; data: Record<string, unknown>; options: Record<string, unknown> }>,
   cancelled: [] as Array<{ name: string; id: string }>,
   failSend: false,
@@ -73,6 +75,9 @@ export const boss = {
 };
 
 class FakePgBoss {
+  on(event: string) {
+    boss.listeners.add(event);
+  }
   async start() {
     return this;
   }
@@ -93,7 +98,7 @@ class FakePgBoss {
   }
 }
 
-export const pgBossModule = { default: FakePgBoss };
+export const pgBossModule = { PgBoss: FakePgBoss };
 
 let userCounter = 0;
 

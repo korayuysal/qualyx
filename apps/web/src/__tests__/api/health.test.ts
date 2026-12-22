@@ -1,20 +1,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { freshDatabase, state } from '../helpers';
+import { QUEUE_SCHEMA } from '@qualyx/core';
 import { GET } from '@/app/api/health/route';
 
 vi.mock('@/lib/db', async () => (await import('../helpers')).dbModule);
 
 const exec = (query: string) => state.db.execute(query as never);
 
-// The part of pg-boss 10's job table the health check reads.
+// The part of pg-boss's job table the health check reads.
 async function createPgBossJobs() {
-  await exec(`create schema pgboss`);
-  await exec(`create table pgboss.job (name text not null, state text not null, completed_on timestamptz)`);
+  await exec(`create schema ${QUEUE_SCHEMA}`);
+  await exec(`create table ${QUEUE_SCHEMA}.job (name text not null, state text not null, completed_on timestamptz)`);
 }
 
 async function addJob(name: string, jobState: string, completedOn: Date | null = null) {
   await exec(
-    `insert into pgboss.job (name, state, completed_on) values ('${name}', '${jobState}', ${
+    `insert into ${QUEUE_SCHEMA}.job (name, state, completed_on) values ('${name}', '${jobState}', ${
       completedOn ? `'${completedOn.toISOString()}'` : 'null'
     })`,
   );

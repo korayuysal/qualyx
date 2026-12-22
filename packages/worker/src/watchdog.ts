@@ -1,4 +1,4 @@
-import type PgBoss from 'pg-boss';
+import type { PgBoss } from 'pg-boss';
 import { and, eq, lt } from 'drizzle-orm';
 import {
   enqueueRunJob,
@@ -19,9 +19,8 @@ export const msgWorkerLost = (state: string) =>
 
 /** Create the run queue, and bring an existing one to the current options. */
 export async function ensureRunQueue(boss: PgBoss): Promise<void> {
-  const options = { name: JOB_RUN_SCENARIO, ...RUN_QUEUE_OPTIONS };
-  await boss.createQueue(JOB_RUN_SCENARIO, options);
-  await boss.updateQueue(JOB_RUN_SCENARIO, options);
+  await boss.createQueue(JOB_RUN_SCENARIO, RUN_QUEUE_OPTIONS);
+  await boss.updateQueue(JOB_RUN_SCENARIO, RUN_QUEUE_OPTIONS);
 }
 
 export type RunCheck = {
@@ -131,7 +130,7 @@ export async function checkStuckRuns(
 
   for (const run of candidates) {
     try {
-      const job = await boss.getJobById(JOB_RUN_SCENARIO, run.id, { includeArchive: true });
+      const job = await boss.getJobById(JOB_RUN_SCENARIO, run.id);
       const action = decideRunAction({
         now: now.getTime(),
         createdAt: run.startedAt.getTime(),

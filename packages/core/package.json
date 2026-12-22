@@ -20,22 +20,22 @@
     "@faker-js/faker": "^10.6.0",
     "@playwright/mcp": "0.0.86",
     "better-sqlite3": "^13.2.0",
-    "chalk": "^5.4.1",
+    "chalk": "^6.0.1",
     "drizzle-orm": "^0.45.2",
     "handlebars": "^4.7.8",
     "mailosaur": "^11.1.0",
     "nodemailer": "^10.6.11",
     "pg": "^8.20.0",
     "yaml": "^2.7.0",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
-    "@types/better-sqlite3": "^7.6.12",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26",
     "@types/pg": "^8.20.0",
     "drizzle-kit": "^0.31.10",
-    "typescript": "^5.7.3"
+    "typescript": "~6.0.3"
   },
   "files": [
     "dist",

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type PgBoss from 'pg-boss';
+import type { Job } from 'pg-boss';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   Executor,
@@ -138,7 +138,7 @@ export function persistScreenshot(
   return null;
 }
 
-export async function handleRunScenario(jobs: PgBoss.Job<RunScenarioJob>[]): Promise<void> {
+export async function handleRunScenario(jobs: Job<RunScenarioJob>[]): Promise<void> {
   for (const job of jobs) {
     const abort = new AbortController();
     await runWithDeadline(processJob(job, abort.signal), RUN_MAX_DURATION_MS, async () => {
@@ -442,7 +442,7 @@ export async function loadMailosaurIntegration(workspaceId: string): Promise<Mai
   }
 }
 
-async function processJob(job: PgBoss.Job<RunScenarioJob>, signal?: AbortSignal): Promise<void> {
+async function processJob(job: Job<RunScenarioJob>, signal?: AbortSignal): Promise<void> {
   const { runId, scenarioId, callbackUrl, callbackSecret, externalRef, notificationChannelIds } = job.data;
   const db = getDb();
 

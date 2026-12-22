@@ -1,3 +1,5 @@
+/** pg-boss 11+ cannot migrate version 10's tables (schema "pgboss"), so it has its own; the old one is unused. */
+export const QUEUE_SCHEMA = 'pgboss_v12';
 export const JOB_RUN_SCENARIO = 'run-scenario';
 /** The worker's per-minute job: due schedules and the stuck-run watchdog. */
 export const JOB_SCHEDULE_TICK = 'qualyx-schedule-tick';
@@ -32,8 +34,7 @@ export interface RunQueueSender {
 }
 
 /**
- * Enqueue a run job. pg-boss 10 drops jobs for a queue that does not exist and returns null
- * instead of failing, which left runs stuck in "running", so the queue is created first
+ * Enqueue a run job. The queue is created first, so a run is never sent to one that does not exist
  * (a no-op when it exists) and a null id is an error.
  */
 export async function enqueueRunJob(

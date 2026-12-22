@@ -53,7 +53,7 @@ export const RuleSchema = z.object({
   steps: z.array(StepSchema).min(1),
   validations: z.array(z.string()).optional(),
   on_failure: z.array(z.string()).optional(),
-  test_data: z.record(z.unknown()).optional(),
+  test_data: z.record(z.string(), z.unknown()).optional(),
   schedule: z.string().optional(), // Cron expression for scheduling
   skip_setup: z.boolean().optional(), // Skip setup block for this rule
   generate_test_data: z.boolean().optional(), // Fake customer/traveler data for checkout and booking steps
@@ -61,7 +61,7 @@ export const RuleSchema = z.object({
 
 export const AuthSchema = z.object({
   type: z.enum(['form-login', 'basic', 'bearer', 'cookie', 'none']).default('none'),
-  credentials: z.record(z.string()).optional(),
+  credentials: z.record(z.string(), z.string()).optional(),
   login_url: z.string().url().optional(),
 });
 
@@ -75,7 +75,7 @@ export const AppSchema = z.object({
   name: z.string().min(1),
   url: HttpUrlSchema,
   locale: z.string().optional(), // e.g. "cs" (Czech), "en", "de"
-  environments: z.record(HttpUrlSchema).optional(),
+  environments: z.record(z.string(), HttpUrlSchema).optional(),
   auth: AuthSchema.optional(),
   screenshots: ScreenshotsConfigSchema.optional(),
   setup: z.array(z.string()).optional(), // Setup steps to run before rules

@@ -13,7 +13,7 @@ const PatchIntegrationSchema = z.object({
   enabled: z.boolean().optional(),
   isDefault: z.boolean().optional(),
   notifyOn: z.enum(['failure', 'always', 'success']).optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
 });
 
 export async function GET(

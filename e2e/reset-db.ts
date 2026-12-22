@@ -13,7 +13,7 @@ export async function resetDatabase() {
   const client = new pg.Client({ connectionString: OWNER_DATABASE_URL });
   await client.connect();
   try {
-    await client.query('drop schema if exists public cascade; drop schema if exists pgboss cascade; create schema public;');
+    await client.query('drop schema if exists public cascade; drop schema if exists pgboss cascade; drop schema if exists pgboss_v12 cascade; create schema public;');
     const dir = path.join(ROOT, 'packages/core/drizzle');
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
       await client.query(fs.readFileSync(path.join(dir, file), 'utf8'));

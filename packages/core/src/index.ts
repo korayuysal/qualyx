@@ -108,6 +108,7 @@ export type { PasswordResetStore, PasswordResetDeps, ResetPasswordResult, ResetM
 // Job queue
 export {
   JOB_RUN_SCENARIO,
+  QUEUE_SCHEMA,
   JOB_SCHEDULE_TICK,
   RUN_START_TIMEOUT_MS,
   RUN_MAX_DURATION_MS,

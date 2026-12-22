@@ -23,7 +23,7 @@ stopped).
 
 Migrations run as the owner, `qualyx`. Web and worker sign in as `qualyx_app` (`scripts/app-role.sql`, rerun after
 every deploy's migrations): it reads and writes rows but owns no table, so even a compromised app cannot turn off the
-audit log's triggers or change audit rows. It owns only the `pgboss` schema. Its password, `QUALYX_APP_DB_PASSWORD`,
+audit log's triggers or change audit rows. It owns only the job queue schemas (`pgboss`, `pgboss_v12`). Its password, `QUALYX_APP_DB_PASSWORD`,
 is generated into `deploy/.env` on the first deploy that needs it: copy it to 1Password. Backups still use `qualyx`.
 
 ## Server setup (once, done 2026-10-12)

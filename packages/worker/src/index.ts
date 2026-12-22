@@ -18,7 +18,10 @@ async function main() {
   console.log('Qualyx worker started, listening for jobs...');
   let lastTickAt = Date.now();
 
+  // Every queue exists before its worker starts: pg-boss 12 reports an error for a missing one.
   await ensureRunQueue(boss);
+  await ensureScheduleTick(boss);
+  await ensureAuditRetention(boss);
   await boss.work(JOB_RUN_SCENARIO, { batchSize: 1 }, handleRunScenario);
 
   await boss.work<object>(
@@ -36,10 +39,8 @@ async function main() {
       }
     },
   );
-  await ensureScheduleTick(boss);
   console.log(`Schedule tick registered (${JOB_SCHEDULE_TICK}).`);
 
-  await ensureAuditRetention(boss);
   await boss.work<object>(JOB_AUDIT_RETENTION, { batchSize: 1 }, () => handleAuditRetention());
 
   let stopHeartbeat = () => {};
