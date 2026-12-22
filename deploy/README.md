@@ -167,24 +167,33 @@ Steps for the owner:
 
    | Type  | Name   | Content                          | Proxy status |
    |-------|--------|----------------------------------|--------------|
-   | A     | `app`  | `91.98.196.67`                   | DNS only     |
-   | A     | `docs` | `91.98.196.67`                   | DNS only     |
-   | A     | `@`    | `91.98.196.67`                   | DNS only     |
-   | A     | `www`  | `91.98.196.67`                   | DNS only     |
+   | A     | `app`  | `91.98.196.67`                   | Proxied      |
+   | A     | `docs` | `91.98.196.67`                   | Proxied      |
+   | A     | `@`    | `91.98.196.67`                   | Proxied      |
+   | A     | `www`  | `91.98.196.67`                   | Proxied      |
 
    Add matching AAAA records with the server's IPv6 if Caddy listens on it.
 
-   DNS only (grey cloud) for `app`: Caddy gets its own Let's Encrypt certificate and sets the client IP that the
-   audit log records (right-most `X-Forwarded-For`). Proxied (orange cloud) would make every audit entry show a
-   Cloudflare IP unless Caddy is taught to trust Cloudflare's ranges, add a second TLS hop (needs SSL mode
-   "Full (strict)"), and cut the live run stream (server-sent events) at Cloudflare's 100-second timeout.
-   DNS only for the other names too, so Caddy can get their certificates the same way.
-2. **Caddy** (maskly repo, `infra/Caddyfile`): replace the qualyx site block with these, then reload Caddy:
+   Proxied (orange cloud) needs two things, or it breaks:
+   - SSL/TLS mode "Full (strict)". Caddy keeps its own Let's Encrypt certificates, renewed over HTTP through Cloudflare.
+   - The Caddy settings in step 2, before the proxy goes on. Without them the audit log (right-most
+     `X-Forwarded-For`) records a Cloudflare IP instead of the client's.
+
+   Cloudflare cuts a response that stays silent for about 100 seconds. The live run stream sends an event every 2 seconds.
+2. **Caddy** (maskly repo, `infra/Caddyfile`): add these, then reload Caddy:
 
    ```caddyfile
+   # In the global options block at the top of the file:
+   servers {
+   	trusted_proxies static <every range from https://www.cloudflare.com/ips/>
+   	client_ip_headers CF-Connecting-IP
+   }
+
    app.qualyx.dev {
    	encode zstd gzip
-   	reverse_proxy qualyx-web:3000
+   	reverse_proxy qualyx-web:3000 {
+   		header_up X-Forwarded-For {client_ip}
+   	}
    }
 
    docs.qualyx.dev {
