@@ -175,7 +175,6 @@ export class Executor {
   private async executeParallel(testsToRun: Array<{ app: App; rule: Rule }>): Promise<TestResult[]> {
     const maxParallel = this.options.maxParallel ?? 3;
     const results: TestResult[] = [];
-    const pending: Array<Promise<void>> = [];
 
     // First, run all setups sequentially to avoid race conditions
     const appsWithSetup = new Set<string>();
@@ -191,18 +190,11 @@ export class Executor {
 
     // Create a queue of tests
     const queue = [...testsToRun];
-    let running = 0;
 
-    const executeNext = async (): Promise<void> => {
-      if (queue.length === 0) return;
-
-      const test = queue.shift();
-      if (!test) return;
-
-      const { app, rule } = test;
-      running++;
-
-      try {
+    // Each worker takes the next test until none is left, so waiting for the workers waits for every test.
+    const work = async (): Promise<void> => {
+      for (let test = queue.shift(); test; test = queue.shift()) {
+        const { app, rule } = test;
         if (await this.checkStop()) {
           const skipResult = this.createStopResult(app, rule);
           results.push(skipResult);
@@ -215,23 +207,16 @@ export class Executor {
           const result = await this.executeTest(app, rule);
           results.push(result);
         }
-      } finally {
-        running--;
-        // Start next test if there are more in queue
-        if (queue.length > 0 && running < maxParallel) {
-          pending.push(executeNext());
-        }
       }
     };
 
-    // Start initial batch of parallel tests
-    const initialBatch = Math.min(maxParallel, queue.length);
-    for (let i = 0; i < initialBatch; i++) {
-      pending.push(executeNext());
+    const workers = Array.from({ length: Math.min(maxParallel, queue.length) }, work);
+    try {
+      await Promise.all(workers);
+    } catch (error) {
+      queue.length = 0; // cancelled: no further test starts
+      throw error;
     }
-
-    // Wait for all tests to complete
-    await Promise.all(pending);
 
     // Sort results to maintain original order
     const orderMap = new Map(testsToRun.map(({ rule }, i) => [rule.id, i]));
