@@ -7,7 +7,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../db/schema.js';
 import { DEFAULT_WORKSPACE_ID } from '../../workspaces.js';
-import { checkRunLimits, workspaceRunLimits, workspaceRunUsage } from '../../run-limits.js';
+import { checkBudgetLimits, checkRunLimits, workspaceRunLimits, workspaceRunUsage } from '../../run-limits.js';
 
 const MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../drizzle');
 const NOW = new Date('2026-12-07T12:00:00Z');
@@ -64,6 +64,15 @@ describe('run limits against Postgres', () => {
     const refused = await db.transaction((tx) => checkRunLimits(tx, WS, NOW, null));
     expect(refused?.code).toBe('concurrent_runs');
     expect(await db.transaction((tx) => checkRunLimits(tx, other, NOW, null))).toBeNull();
+  });
+
+  it('counts the partial cost of a running run toward the budget, and ignores the other limits', async () => {
+    await db.update(schema.workspaces).set({ monthlyBudgetUsd: 1, maxConcurrentRuns: 1 }).where(eq(schema.workspaces.id, WS));
+    await addRun(WS, 0.1, { status: 'running', costUsd: 0.6 });
+    expect(await checkBudgetLimits(db, WS, NOW, null)).toBeNull();
+
+    await db.update(schema.runs).set({ costUsd: 1.2 }).where(eq(schema.runs.workspaceId, WS));
+    expect((await checkBudgetLimits(db, WS, NOW, null))?.code).toBe('monthly_budget');
   });
 
   it('stops everyone once the platform budget is spent', async () => {

@@ -1,9 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_RUN_LIMITS, evaluateRunLimits, monthStartUtc, platformMonthlyBudgetUsd, type RunUsage } from '../../run-limits.js';
+import { DEFAULT_RUN_LIMITS, evaluateBudgetLimits, evaluateRunLimits, monthStartUtc, platformMonthlyBudgetUsd, type RunUsage } from '../../run-limits.js';
 
 const now = new Date('2026-12-07T10:00:00Z');
 const idle: RunUsage = { runsLastDay: 0, oldestRunLastDay: null, runningNow: 0, spentThisMonthUsd: 0, platformSpentThisMonthUsd: 0 };
 const limits = { maxRunsPerDay: 10, maxConcurrentRuns: 2, monthlyBudgetUsd: 5 };
+
+describe('evaluateBudgetLimits', () => {
+  it('refuses on the workspace budget and on the platform budget, platform first', () => {
+    expect(evaluateBudgetLimits(limits, { ...idle, spentThisMonthUsd: 5 }, null, now)?.code).toBe('monthly_budget');
+    const both = { ...idle, spentThisMonthUsd: 5, platformSpentThisMonthUsd: 95 };
+    expect(evaluateBudgetLimits(limits, both, 95, now)?.code).toBe('platform_budget');
+  });
+
+  it('ignores the daily and concurrent limits', () => {
+    expect(evaluateBudgetLimits(limits, { ...idle, runsLastDay: 10, runningNow: 2 }, null, now)).toBeNull();
+  });
+});
 
 describe('evaluateRunLimits', () => {
   it('lets a run start under every limit', () => {

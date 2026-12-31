@@ -40,6 +40,10 @@ export interface ExecutorOptions extends RunOptions {
   screenshotDir?: string;
   /** Keep the browser off localhost, private networks and cloud metadata (the hosted worker). */
   blockPrivateNetwork?: boolean;
+  /** Called before each test starts. Return a reason to skip this test and every one after it. */
+  beforeTest?: () => Promise<{ code: string; message: string } | null>;
+  /** Called with the run's total cost so far (tests + setup) whenever it grows. */
+  onCostUpdate?: (totalCostUsd: number) => void | Promise<void>;
 }
 
 /** Add two reported costs; undefined if neither was reported. Rounded to drop float noise. */
@@ -59,6 +63,8 @@ export class Executor {
   private setupErrors: Map<string, string>;
   private runId: string = randomUUID();
   private setupCostUsd: number | undefined;
+  private spentUsd: number | undefined;
+  private stopReason: { code: string; message: string } | null = null;
 
   constructor(config: QualyxConfig, options: ExecutorOptions = {}) {
     this.config = config;
@@ -66,6 +72,11 @@ export class Executor {
     this.callbacks = options.callbacks || {};
     this.setupCompleted = new Map();
     this.setupErrors = new Map();
+  }
+
+  /** Cost so far (tests + setup). Still readable after run() throws. */
+  get costUsd(): number | undefined {
+    return this.spentUsd;
   }
 
   /**
@@ -84,6 +95,8 @@ export class Executor {
 
     this.runId = randomUUID();
     this.setupCostUsd = undefined;
+    this.spentUsd = undefined;
+    this.stopReason = null;
     const runId = this.runId;
     const startedAt = new Date().toISOString();
 
@@ -129,6 +142,13 @@ export class Executor {
     const results: TestResult[] = [];
 
     for (const { app, rule } of testsToRun) {
+      if (await this.checkStop()) {
+        const skipResult = this.createStopResult(app, rule);
+        results.push(skipResult);
+        await this.callbacks.onTestComplete?.(skipResult);
+        continue;
+      }
+
       // Run setup if needed and not skipped
       if (!rule.skip_setup && app.setup?.length && !this.setupCompleted.has(app.name)) {
         await this.runSetup(app);
@@ -162,6 +182,7 @@ export class Executor {
     for (const { app, rule } of testsToRun) {
       if (!rule.skip_setup && app.setup?.length && !appsWithSetup.has(app.name)) {
         appsWithSetup.add(app.name);
+        if (await this.checkStop()) break;
         if (!this.setupCompleted.has(app.name)) {
           await this.runSetup(app);
         }
@@ -182,8 +203,11 @@ export class Executor {
       running++;
 
       try {
-        // Check if setup failed for this app
-        if (this.setupErrors.has(app.name) && !rule.skip_setup) {
+        if (await this.checkStop()) {
+          const skipResult = this.createStopResult(app, rule);
+          results.push(skipResult);
+          await this.callbacks.onTestComplete?.(skipResult);
+        } else if (this.setupErrors.has(app.name) && !rule.skip_setup) {
           const skipResult = this.createSkipResult(app, rule, `Setup failed: ${this.setupErrors.get(app.name)}`);
           results.push(skipResult);
           await this.callbacks.onTestComplete?.(skipResult);
@@ -214,6 +238,26 @@ export class Executor {
     results.sort((a, b) => (orderMap.get(a.ruleId) ?? 0) - (orderMap.get(b.ruleId) ?? 0));
 
     return results;
+  }
+
+  /** Asks beforeTest once; after it gives a reason, that reason stays and no further test starts. */
+  private async checkStop(): Promise<boolean> {
+    this.stopReason ??= (await this.options.beforeTest?.()) ?? null;
+    return this.stopReason !== null;
+  }
+
+  private createStopResult(app: App, rule: Rule): TestResult {
+    const reason = this.stopReason;
+    return this.createSkipResult(app, rule, `[${reason?.code}] ${reason?.message}`);
+  }
+
+  /** Add to the run's total cost and report it when it grew. */
+  private async addSpend(cost: number | undefined): Promise<void> {
+    if (cost === undefined) return;
+    const next = addCost(this.spentUsd, cost);
+    if (next === this.spentUsd) return;
+    this.spentUsd = next;
+    if (next !== undefined) await this.options.onCostUpdate?.(next);
   }
 
   /**
@@ -330,6 +374,9 @@ export class Executor {
       ...(costUsd !== undefined ? { costUsd } : {}),
     };
 
+    // Count the cost first: onTestComplete may throw (cancelled run) and the cost must not be lost.
+    await this.addSpend(costUsd);
+
     // Notify test complete
     await this.callbacks.onTestComplete?.(testResult);
 
@@ -425,6 +472,7 @@ export class Executor {
 
       const result = await runClaude(prompt, this.claudeOptions(timeout));
       this.setupCostUsd = addCost(this.setupCostUsd, result.costUsd);
+      await this.addSpend(result.costUsd);
 
       if (result.status === 'passed') {
         this.setupCompleted.set(app.name, true);
