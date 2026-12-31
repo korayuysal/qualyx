@@ -41,7 +41,7 @@ function makeRun(failed: number): RunResult {
 function makeConfig(notifications: Record<string, unknown>) {
   return QualyxConfigSchema.parse({
     organization: { name: 'Test' },
-    apps: [{ name: 'shop', url: 'https://example.com' }],
+    apps: [{ name: 'shop', url: 'https://example.com', rules: [{ id: 'r1', name: 'Checkout', steps: ['Buy'] }] }],
     notifications,
   });
 }
