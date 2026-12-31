@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Job } from 'pg-boss';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   Executor,
+  checkBudgetLimits,
   parseConfigFromYaml,
   configFromFlow,
   getDb,
@@ -442,6 +443,16 @@ export async function loadMailosaurIntegration(workspaceId: string): Promise<Mai
   }
 }
 
+/**
+ * Save the run's cost so far. No status filter: a cancelled or timed-out run still spent the money. `greatest` keeps a
+ * late, smaller total from a parallel test from overwriting a larger one.
+ */
+export async function saveRunCost(db: ReturnType<typeof getDb>, runId: string, total: number): Promise<void> {
+  await db.execute(
+    sql`update runs set cost_usd = greatest(coalesce(cost_usd, 0), ${total}) where id = ${runId}`,
+  );
+}
+
 async function processJob(job: Job<RunScenarioJob>, signal?: AbortSignal): Promise<void> {
   const { runId, scenarioId, callbackUrl, callbackSecret, externalRef, notificationChannelIds } = job.data;
   const db = getDb();
@@ -572,6 +583,13 @@ async function processJob(job: Job<RunScenarioJob>, signal?: AbortSignal): Promi
     signal,
     screenshotDir: runScreenshotDir,
     blockPrivateNetwork: true,
+    onCostUpdate: (total) => saveRunCost(db, runId, total),
+    // If this check throws, the run fails: better than spending without a limit.
+    beforeTest: async () => {
+      const refusal = await checkBudgetLimits(db, scenario.workspaceId);
+      if (refusal) console.log(`[job:${runId}] Budget reached (${refusal.code}); skipping remaining tests`);
+      return refusal;
+    },
     callbacks: {
       onTestStart(app, rule) {
         console.log(`[job:${runId}] Test starting: ${app.name} / ${rule.name}`);
@@ -643,6 +661,13 @@ async function processJob(job: Job<RunScenarioJob>, signal?: AbortSignal): Promi
       .from(schema.runs)
       .where(eq(schema.runs.id, runId))
       .limit(1);
+
+    // Whatever the outcome, the money was spent: count it toward the budgets.
+    if (executor.costUsd !== undefined) {
+      await saveRunCost(db, runId, executor.costUsd).catch((e) =>
+        console.warn(`[job:${runId}] Failed to save run cost:`, e),
+      );
+    }
 
     const isCancelled = currentRun?.status === 'cancelled';
     if (currentRun && currentRun.status !== 'running' && !isCancelled) {
@@ -735,7 +760,7 @@ async function processJob(job: Job<RunScenarioJob>, signal?: AbortSignal): Promi
       if (updated.length === 0) {
         // The money was spent all the same: count it toward the budgets.
         if (runResult.costUsd !== undefined) {
-          await db.update(schema.runs).set({ costUsd: runResult.costUsd }).where(eq(schema.runs.id, runId));
+          await saveRunCost(db, runId, runResult.costUsd);
         }
         console.log(`[job:${runId}] Finished after the run was stopped; result not saved.`);
         return;
