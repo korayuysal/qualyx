@@ -7,12 +7,9 @@ import {
   printDryRunPreview,
   generateHtmlReport,
   saveRunResult,
-  sendSlackNotification,
-  sendEmailNotification,
-  sendTeamsNotification,
-  processJiraIssues,
+  sendAllNotifications,
 } from '@qualyx/core';
-import type { RunOptions, RunResult, QualyxConfig } from '@qualyx/core';
+import type { RunOptions, RunResult, QualyxConfig, NotificationChannelResult } from '@qualyx/core';
 
 export interface RunCommandOptions extends RunOptions {
   config?: string;
@@ -24,61 +21,42 @@ export interface RunCommandOptions extends RunOptions {
   collectMetrics?: boolean;
 }
 
+const CHANNEL_LABELS: Record<NotificationChannelResult['channel'], string> = {
+  slack: 'Slack',
+  email: 'Email',
+  teams: 'Teams',
+  telegram: 'Telegram',
+  sms: 'SMS',
+  mailosaur: 'Mailosaur',
+  jira: 'Jira',
+};
+
 /**
  * Process integrations (notifications, Jira issues) after a test run.
  */
-async function processIntegrations(
+export async function processIntegrations(
   runResult: RunResult,
   config: QualyxConfig,
   reportPath?: string
 ): Promise<void> {
-  // Send Slack notification
-  if (config.notifications?.slack) {
-    try {
-      await sendSlackNotification(runResult, config, reportPath);
-      console.log(chalk.gray('  Slack notification sent'));
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.log(chalk.yellow(`  Warning: Slack notification failed: ${errorMessage}`));
-    }
-  }
-
-  // Send email notification
-  if (config.notifications?.email) {
-    try {
-      await sendEmailNotification(runResult, config, reportPath);
-      console.log(chalk.gray('  Email notification sent'));
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.log(chalk.yellow(`  Warning: Email notification failed: ${errorMessage}`));
-    }
-  }
-
-  // Send Teams notification
-  if (config.notifications?.teams) {
-    try {
-      await sendTeamsNotification(runResult, config, reportPath);
-      console.log(chalk.gray('  Teams notification sent'));
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.log(chalk.yellow(`  Warning: Teams notification failed: ${errorMessage}`));
-    }
-  }
-
-  // Process Jira issues for failures
-  if (config.integrations?.jira && runResult.failed > 0) {
-    try {
-      const jiraResults = await processJiraIssues(runResult, config);
-      if (jiraResults.length > 0) {
+  const results = await sendAllNotifications(runResult, config, reportPath);
+  for (const r of results) {
+    const label = CHANNEL_LABELS[r.channel];
+    if (!r.ok) {
+      const kind = r.channel === 'jira' ? 'integration' : 'notification';
+      console.log(chalk.yellow(`  Warning: ${label} ${kind} failed: ${r.error}`));
+    } else if (r.channel === 'jira') {
+      if (r.jiraIssues.length > 0) {
         console.log(chalk.gray('  Jira issues processed:'));
-        for (const result of jiraResults) {
-          const action = result.action === 'created' ? 'Created' : 'Updated';
-          console.log(chalk.gray(`    ${action}: ${result.issueKey} (${result.testId})`));
+        for (const issue of r.jiraIssues) {
+          const action = issue.action === 'created' ? 'Created' : 'Updated';
+          console.log(chalk.gray(`    ${action}: ${issue.issueKey} (${issue.testId})`));
         }
       }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.log(chalk.yellow(`  Warning: Jira integration failed: ${errorMessage}`));
+    } else if (r.skipped) {
+      console.log(chalk.gray(`  ${label} notification skipped (on_failure/on_success)`));
+    } else {
+      console.log(chalk.gray(`  ${label} notification sent`));
     }
   }
 }
