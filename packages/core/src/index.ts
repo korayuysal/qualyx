@@ -145,7 +145,9 @@ export type { NewApiKey } from './api-keys.js';
 export {
   DEFAULT_RUN_LIMITS,
   RunLimitError,
+  checkBudgetLimits,
   checkRunLimits,
+  evaluateBudgetLimits,
   evaluateRunLimits,
   monthStartUtc,
   platformMonthlyBudgetUsd,

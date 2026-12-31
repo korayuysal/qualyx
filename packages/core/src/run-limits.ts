@@ -57,8 +57,8 @@ function nextMonthStartUtc(now: Date): Date {
 const secondsUntil = (from: Date, to: Date) => Math.max(1, Math.ceil((to.getTime() - from.getTime()) / 1000));
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** Whether one more run may start. Pure, so every rule is easy to test. */
-export function evaluateRunLimits(
+/** Only the money limits. Safe to call while a run is going: that run counts as running and as today's run. */
+export function evaluateBudgetLimits(
   limits: RunLimits,
   usage: RunUsage,
   platformBudgetUsd: number | null,
@@ -78,6 +78,18 @@ export function evaluateRunLimits(
       retryAfterSeconds: secondsUntil(now, nextMonthStartUtc(now)),
     };
   }
+  return null;
+}
+
+/** Whether one more run may start. Pure, so every rule is easy to test. */
+export function evaluateRunLimits(
+  limits: RunLimits,
+  usage: RunUsage,
+  platformBudgetUsd: number | null,
+  now: Date,
+): LimitRefusal | null {
+  const budget = evaluateBudgetLimits(limits, usage, platformBudgetUsd, now);
+  if (budget) return budget;
   if (usage.runsLastDay >= limits.maxRunsPerDay) {
     const frees = usage.oldestRunLastDay ? new Date(usage.oldestRunLastDay.getTime() + DAY_MS) : new Date(now.getTime() + DAY_MS);
     return {
@@ -152,6 +164,18 @@ export async function checkRunLimits(
   const limits = await workspaceRunLimits(tx, workspaceId);
   const usage = await workspaceRunUsage(tx, workspaceId, now);
   return evaluateRunLimits(limits, usage, platformBudgetUsd, now);
+}
+
+/** Mid-run check of the money limits only. No lock: it only reads, and a one-test overshoot is acceptable. */
+export async function checkBudgetLimits(
+  exec: Exec,
+  workspaceId: string,
+  now: Date = new Date(),
+  platformBudgetUsd: number | null = platformMonthlyBudgetUsd(),
+): Promise<LimitRefusal | null> {
+  const limits = await workspaceRunLimits(exec, workspaceId);
+  const usage = await workspaceRunUsage(exec, workspaceId, now);
+  return evaluateBudgetLimits(limits, usage, platformBudgetUsd, now);
 }
 
 /** Thrown inside a run's transaction to roll it back when a limit refuses the run. */
