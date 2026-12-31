@@ -289,6 +289,77 @@ describe('Executor', () => {
       expect(result.costUsd).toBeUndefined();
       expect(result.results.every((r) => r.costUsd === undefined)).toBe(true);
     });
+
+    it('reports the running total, setup included', async () => {
+      vi.mocked(runClaude).mockResolvedValueOnce(ok(0.5)).mockResolvedValueOnce(ok(0.25));
+      const config: QualyxConfig = {
+        organization: { name: 'Org' },
+        apps: [{ ...mockApp, setup: ['Accept cookies'], rules: [mockApp.rules[0]] }],
+      };
+      const totals: number[] = [];
+
+      await new Executor(config, { retries: 0, onCostUpdate: (t) => void totals.push(t) }).run();
+
+      expect(totals).toEqual([0.5, 0.75]);
+    });
+
+    it('keeps the cost when onTestComplete throws', async () => {
+      vi.mocked(runClaude).mockResolvedValueOnce(ok(0.1)).mockResolvedValueOnce(ok(0.2));
+      let completed = 0;
+      const executor = new Executor(mockConfig, {
+        retries: 0,
+        callbacks: {
+          onTestComplete: () => {
+            if (++completed === 2) throw new Error('Run cancelled by user');
+          },
+        },
+      });
+
+      await expect(executor.run()).rejects.toThrow('Run cancelled by user');
+      expect(executor.costUsd).toBe(0.3);
+    });
+  });
+
+  describe('budget stop', () => {
+    const stop = { code: 'monthly_budget', message: 'Budget used.' };
+    const ok = { status: 'passed' as const, steps: [], validations: [], costUsd: 0.6 };
+
+    for (const parallel of [false, true]) {
+      it(`skips the remaining tests once beforeTest gives a reason (${parallel ? 'parallel' : 'sequential'})`, async () => {
+        vi.mocked(runClaude).mockResolvedValue(ok);
+        const beforeTest = vi.fn().mockResolvedValueOnce(null).mockResolvedValue(stop);
+        const onTestComplete = vi.fn();
+
+        const result = await new Executor(mockConfig, {
+          retries: 0,
+          parallel,
+          maxParallel: 1,
+          beforeTest,
+          callbacks: { onTestComplete },
+        }).run();
+
+        expect(result.results.map((r) => r.status)).toEqual(['passed', 'skipped', 'skipped']);
+        expect(result.results[1].error).toBe('[monthly_budget] Budget used.');
+        expect(runClaude).toHaveBeenCalledTimes(1);
+        expect(beforeTest).toHaveBeenCalledTimes(2);
+        expect(onTestComplete).toHaveBeenCalledTimes(3);
+        expect(result.skipped).toBe(2);
+      });
+    }
+
+    for (const parallel of [false, true]) {
+      it(`does not run setup once stopped (${parallel ? 'parallel' : 'sequential'})`, async () => {
+        const config: QualyxConfig = {
+          organization: { name: 'Org' },
+          apps: [{ ...mockApp, setup: ['Accept cookies'] }],
+        };
+
+        const result = await new Executor(config, { parallel, beforeTest: async () => stop }).run();
+
+        expect(runClaude).not.toHaveBeenCalled();
+        expect(result.results.every((r) => r.status === 'skipped')).toBe(true);
+      });
+    }
   });
 
   it('passes the screenshot folder and private-network blocking to Claude', async () => {
