@@ -6,6 +6,7 @@ import {
   buildClaudeEnv,
   buildClaudeArgs,
   buildMcpConfig,
+  maxTestBudgetUsd,
   parseClaudeOutput,
   collectScreenshots,
   BROWSER_TOOLS,
@@ -171,6 +172,26 @@ describe('parseClaudeOutput', () => {
     expect(response.costUsd).toBe(0);
   });
 
+  it('marks a budget stop, keeping the cost', () => {
+    const response = parseClaudeOutput(envelope({ is_error: true, subtype: 'error_max_budget_usd', total_cost_usd: 1.52 }));
+    expect(response).toMatchObject({ status: 'failed', budgetExceeded: true, costUsd: 1.52 });
+    expect(response.error).toMatch(/budget exceeded/i);
+  });
+
+  it('marks a budget stop without a cost', () => {
+    const response = parseClaudeOutput(
+      JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', is_error: true }),
+    );
+    expect(response.budgetExceeded).toBe(true);
+    expect(response.error).toMatch(/budget exceeded/i);
+    expect(response.costUsd).toBeUndefined();
+  });
+
+  it('does not mark other errors as a budget stop', () => {
+    const response = parseClaudeOutput(envelope({ is_error: true, result: 'Invalid API key' }));
+    expect(response.budgetExceeded).toBeUndefined();
+  });
+
   it('fails when the answer has no JSON', () => {
     const response = parseClaudeOutput(envelope({ result: 'I could not finish.' }));
     expect(response.status).toBe('failed');
@@ -227,5 +248,22 @@ describe('collectScreenshots', () => {
   it('leaves paths outside the work dir alone', () => {
     expect(collectScreenshots(failed('/etc/passwd.png'), workDir).screenshot).toBe('/etc/passwd.png');
     expect(collectScreenshots(failed('../x.png'), workDir).screenshot).toBe('../x.png');
+  });
+});
+
+describe('max budget', () => {
+  const cfg = buildMcpConfig({ outputDir: '/tmp/run-1', headless: true });
+
+  it('passes --max-budget-usd only when a budget is given', () => {
+    expect(argAfter(buildClaudeArgs(cfg, { maxBudgetUsd: 1.5 }), '--max-budget-usd')).toBe('1.5');
+    expect(buildClaudeArgs(cfg)).not.toContain('--max-budget-usd');
+    expect(buildClaudeArgs(cfg, {})).not.toContain('--max-budget-usd');
+  });
+
+  it('reads QUALYX_MAX_TEST_BUDGET_USD, ignoring empty, invalid and non-positive values', () => {
+    expect(maxTestBudgetUsd({ QUALYX_MAX_TEST_BUDGET_USD: '2' })).toBe(2);
+    for (const value of [' ', 'lots', '0', '-1', undefined]) {
+      expect(maxTestBudgetUsd({ QUALYX_MAX_TEST_BUDGET_USD: value })).toBeUndefined();
+    }
   });
 });

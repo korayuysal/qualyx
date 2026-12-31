@@ -60,4 +60,6 @@ sometimes. What the agent can reach is what an attacker can reach:
    notification_deliveries, pgboss_v12), and its own key for stored integrations instead of `AUTH_SECRET`.
 6. **One container per run**, later: the worker starts a short-lived container (no database access, only the run's
    screenshot folder and the API key) and throws it away afterwards, so one run cannot leave anything for the next.
-7. **Per-run budget**: pass `--max-budget-usd` to Claude and stop runs over a workspace limit (the cost is stored now).
+7. **Per-run budget**: done per test: `QUALYX_MAX_TEST_BUDGET_USD` is passed to Claude as `--max-budget-usd` (a soft
+   cap, checked between turns) and a budget stop is not retried. Still open: stop runs over a workspace limit (the
+   cost is stored now).

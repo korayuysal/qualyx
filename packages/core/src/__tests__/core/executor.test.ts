@@ -284,6 +284,28 @@ describe('Executor', () => {
       expect(result.costUsd).toBe(0.75);
     });
 
+    it('does not retry a budget stop and keeps its cost', async () => {
+      vi.mocked(runClaude).mockClear();
+      vi.mocked(runClaude).mockResolvedValueOnce({
+        status: 'failed',
+        steps: [],
+        validations: [],
+        budgetExceeded: true,
+        error: 'Budget exceeded: Claude stopped after spending $1.52 (QUALYX_MAX_TEST_BUDGET_USD).',
+        costUsd: 1.52,
+      });
+      const config: QualyxConfig = {
+        organization: { name: 'Org' },
+        apps: [{ ...mockApp, rules: [mockApp.rules[0]] }],
+      };
+
+      const result = await new Executor(config, { retries: 2 }).run();
+
+      expect(vi.mocked(runClaude)).toHaveBeenCalledTimes(1);
+      expect(result.results[0]).toMatchObject({ status: 'failed', retryCount: 0, costUsd: 1.52 });
+      expect(result.results[0].error).toMatch(/budget exceeded/i);
+    });
+
     it('reports no cost when Claude reported none', async () => {
       const result = await new Executor(mockConfig, { retries: 0 }).run();
       expect(result.costUsd).toBeUndefined();

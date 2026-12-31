@@ -20,6 +20,7 @@ describe('worker service environment in deploy/docker-compose.yml', () => {
         'QUALYX_SCREENSHOTS_DIR',
         'ANTHROPIC_API_KEY',
         'QUALYX_MONTHLY_BUDGET_USD',
+        'QUALYX_MAX_TEST_BUDGET_USD',
       ]),
     );
   });
