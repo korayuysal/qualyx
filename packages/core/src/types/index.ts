@@ -329,6 +329,8 @@ export interface ClaudeRunnerOptions {
   screenshotDir?: string;
   /** Keep the browser off localhost, private networks and cloud metadata (the hosted worker). */
   blockPrivateNetwork?: boolean;
+  /** Passed as --max-budget-usd: Claude stops once one attempt has spent this much. */
+  maxBudgetUsd?: number;
 }
 
 export interface ClaudeResponse {
@@ -339,6 +341,8 @@ export interface ClaudeResponse {
   screenshot?: string;
   /** `total_cost_usd` from `claude --output-format json`. */
   costUsd?: number;
+  /** Claude stopped because it reached maxBudgetUsd. */
+  budgetExceeded?: boolean;
 }
 
 // ============================================================

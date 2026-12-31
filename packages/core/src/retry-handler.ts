@@ -51,6 +51,11 @@ export function shouldRetry(
     return false;
   }
 
+  // Each attempt has its own cap, so retrying a budget stop would multiply the spend
+  if (result.budgetExceeded) {
+    return false;
+  }
+
   // Don't retry passed tests
   if (result.status === 'passed') {
     return false;

@@ -172,8 +172,16 @@ export function buildMcpConfig(opts: {
   return config;
 }
 
+/** USD cap for one Claude attempt, from QUALYX_MAX_TEST_BUDGET_USD. Empty, invalid or <= 0 means no cap. */
+export function maxTestBudgetUsd(env: Record<string, string | undefined> = process.env): number | undefined {
+  const raw = env.QUALYX_MAX_TEST_BUDGET_USD?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 /** Claude Code CLI arguments: browser tools only, everything else denied, no permission prompts. */
-export function buildClaudeArgs(mcpConfig: McpConfig): string[] {
+export function buildClaudeArgs(mcpConfig: McpConfig, opts: { maxBudgetUsd?: number } = {}): string[] {
   const allowed = [...BROWSER_TOOLS, ...(mcpConfig.mcpServers.mailosaur ? MAILOSAUR_TOOLS : [])];
   return [
     '--print',
@@ -185,6 +193,7 @@ export function buildClaudeArgs(mcpConfig: McpConfig): string[] {
     '--disallowedTools', DISALLOWED_TOOLS.join(','),
     '--permission-mode', 'dontAsk', // allowed tools run, anything else is denied without asking
     '--no-session-persistence',
+    ...(opts.maxBudgetUsd !== undefined ? ['--max-budget-usd', String(opts.maxBudgetUsd)] : []),
   ];
 }
 
@@ -233,6 +242,8 @@ export function parseClaudeResponse(output: string): ClaudeResponse {
   }
 }
 
+const BUDGET_STOP_SUBTYPE = 'error_max_budget_usd';
+
 /** Parse `claude --output-format json` output: the answer is in `result`, the cost in `total_cost_usd`. */
 export function parseClaudeOutput(stdout: string): ClaudeResponse {
   let envelope: Record<string, unknown>;
@@ -246,16 +257,29 @@ export function parseClaudeOutput(stdout: string): ClaudeResponse {
   }
 
   const result = typeof envelope.result === 'string' ? envelope.result : '';
-  const response: ClaudeResponse = envelope.is_error
-    ? {
-        status: 'failed',
-        steps: [],
-        validations: [],
-        error: `Claude Code failed: ${result.slice(0, 500) || String(envelope.subtype ?? 'unknown error')}`,
-      }
-    : parseClaudeResponse(result);
   const cost = envelope.total_cost_usd;
-  return typeof cost === 'number' && Number.isFinite(cost) ? { ...response, costUsd: cost } : response;
+  const costUsd = typeof cost === 'number' && Number.isFinite(cost) ? cost : undefined;
+  let response: ClaudeResponse;
+  if (envelope.subtype === BUDGET_STOP_SUBTYPE) {
+    const spent = costUsd !== undefined ? ` after spending $${costUsd.toFixed(2)}` : '';
+    response = {
+      status: 'failed',
+      steps: [],
+      validations: [],
+      budgetExceeded: true,
+      error: `Budget exceeded: Claude stopped${spent} (QUALYX_MAX_TEST_BUDGET_USD).`,
+    };
+  } else if (envelope.is_error) {
+    response = {
+      status: 'failed',
+      steps: [],
+      validations: [],
+      error: `Claude Code failed: ${result.slice(0, 500) || String(envelope.subtype ?? 'unknown error')}`,
+    };
+  } else {
+    response = parseClaudeResponse(result);
+  }
+  return costUsd !== undefined ? { ...response, costUsd } : response;
 }
 
 const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
@@ -340,6 +364,7 @@ export async function runClaude(
   const extraEnv = opts.env ?? {};
   // Claude's working dir and the browser's only writable folder (screenshots, snapshots).
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qualyx-claude-'));
+  const maxBudgetUsd = opts.maxBudgetUsd ?? maxTestBudgetUsd();
   try {
     const args = buildClaudeArgs(
       buildMcpConfig({
@@ -348,6 +373,7 @@ export async function runClaude(
         blockPrivateNetwork: opts.blockPrivateNetwork,
         mailosaur: Boolean(extraEnv.MAILOSAUR_API_KEY && extraEnv.MAILOSAUR_SERVER_ID),
       }),
+      { maxBudgetUsd },
     );
     const output = await executeClaudeProcess(args, prompt, opts.timeout, workDir, opts.signal, extraEnv);
     return collectScreenshots(parseClaudeOutput(output), workDir, opts.screenshotDir);
