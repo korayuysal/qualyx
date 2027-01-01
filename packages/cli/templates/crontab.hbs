@@ -18,7 +18,7 @@
 
 {{#each rules}}
 # {{ruleName}} ({{appName}}) - {{formatCronDescription schedule}}
-{{schedule}} cd '{{{escapeShell ../projectPath}}}' && qualyx run --app '{{{escapeShell appName}}}' --rule '{{{escapeShell ruleId}}}' --report >> /tmp/qualyx-{{safeFileName appName}}-{{safeFileName ruleId}}.log 2>&1
+{{line}}
 
 {{/each}}
 # End of Qualyx scheduled tasks

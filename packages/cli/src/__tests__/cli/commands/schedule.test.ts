@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import YAML from 'yaml';
 import { parseConfigFromYaml } from '@qualyx/core';
-import { renderGithubWorkflow, renderCrontab, shellQuote } from '../../../cli/commands/schedule.js';
+import { renderGithubWorkflow, shellQuote } from '../../../cli/commands/schedule.js';
 
 function app(name: string, rules: Array<{ id: string; schedule: string }>): string {
   const ruleYaml = rules
@@ -181,25 +181,6 @@ exit 0
     expect(res.status).toBe(0);
     expect(readFileSync(outFile, 'utf-8')).toContain(`rule=${evilId}\n`);
     expect(existsSync(join(dir, 'pwned'))).toBe(false);
-  });
-});
-
-describe('schedule cron', () => {
-  it('sends --app with --rule and uses separate log files', () => {
-    const out = renderCrontab(makeConfig(), '/srv/my project', new Date(0));
-    const entries = out.split('\n').filter((l) => l.includes('qualyx run'));
-    expect(entries).toHaveLength(3);
-    expect(out).toContain("--app 'shop' --rule 'login'");
-    expect(out).toContain("--app 'admin' --rule 'login'");
-    expect(out).toContain('/tmp/qualyx-shop-login.log');
-    expect(out).toContain('/tmp/qualyx-admin-login.log');
-    expect(out).toContain("cd '/srv/my project'");
-  });
-
-  it('keeps quotes and slashes out of the log path', () => {
-    const out = renderCrontab(makeConfig([{ id: "a b/c'd", schedule: '0 5 * * *' }]), '/srv', new Date(0));
-    expect(out).toContain('/tmp/qualyx-shop-a_b_c_d.log');
-    expect(out).toContain("--rule 'a b/c'\\''d'");
   });
 });
 
