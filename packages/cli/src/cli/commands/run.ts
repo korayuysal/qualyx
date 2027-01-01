@@ -61,6 +61,16 @@ export async function processIntegrations(
   }
 }
 
+function printNoMatchingTests(config: QualyxConfig): void {
+  console.log();
+  console.log(chalk.yellow('  No tests match the specified filters'));
+  console.log(chalk.gray(`  Apps: ${config.apps.map((a) => a.name).join(', ')}`));
+  console.log(
+    chalk.gray(`  Rules: ${config.apps.flatMap((a) => a.rules.map((r) => r.id)).join(', ')}`)
+  );
+  console.log();
+}
+
 export async function runRun(options: RunCommandOptions = {}): Promise<void> {
   try {
     // Load configuration
@@ -92,17 +102,15 @@ export async function runRun(options: RunCommandOptions = {}): Promise<void> {
       collectMetrics: options.collectMetrics,
     });
 
+    // Fail before running anything when the filters match no tests
+    const previews = executor.getExecutionPreview();
+    if (previews.length === 0) {
+      printNoMatchingTests(config);
+      process.exit(1);
+    }
+
     // Handle dry-run mode
     if (options.dryRun) {
-      const previews = executor.getExecutionPreview();
-
-      if (previews.length === 0) {
-        console.log();
-        console.log(chalk.yellow('  No tests match the specified filters'));
-        console.log();
-        return;
-      }
-
       printDryRunPreview(previews, options.verbose);
       return;
     }
