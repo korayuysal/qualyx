@@ -78,7 +78,7 @@ export { fetchJiraContext, parseJiraKey, JiraContextError } from './integrations
 export { fetchFigmaContext, parseFigmaUrl, FigmaContextError } from './integrations/figma-context.js';
 
 // Storage
-export { QualyxStorage, getStorage, closeStorage } from './storage/sqlite.js';
+export { QualyxStorage, AmbiguousRunIdError, getStorage, closeStorage } from './storage/sqlite.js';
 export {
   saveRunResult,
   getLatestRunResult,

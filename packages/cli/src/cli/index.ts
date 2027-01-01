@@ -159,11 +159,27 @@ export function createCli(): Command {
     .option('-o, --output <path>', 'Output path for HTML report')
     .option('--run-id <id>', 'Generate report for specific run ID')
     .action(async (options) => {
-      const { getLatestRunResult, getRunResult, generateHtmlReport, loadConfig } = await import('@qualyx/core');
+      const { getLatestRunResult, getRunResult, generateHtmlReport, loadConfig, AmbiguousRunIdError } = await import('@qualyx/core');
       const chalk = (await import('chalk')).default;
 
       // Get the run result
-      const runResult = options.runId ? getRunResult(options.runId) : getLatestRunResult();
+      let runResult;
+      try {
+        runResult = options.runId ? getRunResult(options.runId) : getLatestRunResult();
+      } catch (err) {
+        if (err instanceof AmbiguousRunIdError) {
+          console.error(chalk.red(`  Run ID "${err.prefix}" matches more than one run: ${err.matches.join(', ')}`));
+          console.error(chalk.gray('  Use more characters or the full ID from: qualyx history'));
+          process.exit(1);
+        }
+        throw err;
+      }
+
+      if (!runResult && options.runId) {
+        console.error(chalk.red(`  No run found with ID "${options.runId}"`));
+        console.error(chalk.gray('  See available runs with: qualyx history'));
+        process.exit(1);
+      }
 
       if (!runResult) {
         console.log();
@@ -233,7 +249,7 @@ export function createCli(): Command {
         const stats = `${run.passed}/${run.totalTests} passed`;
 
         console.log(`  ${status} ${chalk.gray(date)} - ${stats}`);
-        console.log(chalk.gray(`    ID: ${run.runId.slice(0, 8)}...`));
+        console.log(chalk.gray(`    ID: ${run.runId}`));
         console.log(chalk.gray(`    Environment: ${run.environment}`));
         console.log();
       }
