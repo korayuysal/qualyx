@@ -11,7 +11,7 @@ on:
   # Scheduled triggers for each unique schedule
   schedule:
 {{#each scheduleGroups}}
-    # {{#each rules}}{{ruleName}}{{#unless @last}}, {{/unless}}{{/each}}
+    # {{#each rules}}{{appName}}/{{ruleName}}{{#unless @last}}, {{/unless}}{{/each}}
     - cron: '{{schedule}}'
 {{/each}}
 
@@ -59,52 +59,66 @@ jobs:
 
       - name: Determine which rule to run
         id: determine-rule
+        env:
+          INPUT_RULE: $\{{ github.event.inputs.rule }}
+          INPUT_APP: $\{{ github.event.inputs.app }}
+          CURRENT_CRON: $\{{ github.event.schedule }}
         run: |
-          # Check if this is a manual run with a specific rule
-          if [ -n "$\{{ github.event.inputs.rule }}" ]; then
-            echo "rule=$\{{ github.event.inputs.rule }}" >> $GITHUB_OUTPUT
-            echo "Running specific rule: $\{{ github.event.inputs.rule }}"
+          # Manual run with a specific rule (and optionally an app)
+          if [ -n "$INPUT_RULE" ]; then
+            if [ -n "$INPUT_APP" ]; then
+              printf 'app=%s\n' "$INPUT_APP" >> "$GITHUB_OUTPUT"
+            fi
+            printf 'rule=%s\n' "$INPUT_RULE" >> "$GITHUB_OUTPUT"
+            echo "Running specific rule: $INPUT_RULE"
             exit 0
           fi
 
-          # Check if this is a manual run with a specific app
-          if [ -n "$\{{ github.event.inputs.app }}" ]; then
-            echo "app=$\{{ github.event.inputs.app }}" >> $GITHUB_OUTPUT
-            echo "Running all rules for app: $\{{ github.event.inputs.app }}"
+          # Manual run with a specific app
+          if [ -n "$INPUT_APP" ]; then
+            printf 'app=%s\n' "$INPUT_APP" >> "$GITHUB_OUTPUT"
+            echo "Running all rules for app: $INPUT_APP"
             exit 0
           fi
 
-          # For scheduled runs, determine which rule based on cron
-          CURRENT_CRON="${\{ github.event.schedule }}"
+          # Scheduled run: pick the rules from the cron expression
           echo "Current cron schedule: $CURRENT_CRON"
 
-          # Map cron schedules to rules
 {{#each scheduleGroups}}
-          if [ "$CURRENT_CRON" = "{{schedule}}" ]; then
+          if [ "$CURRENT_CRON" = {{{shellQuote schedule}}} ]; then
 {{#if (gt rules.length 1)}}
-            # Multiple rules share this schedule - run all of them
-            echo "rules={{#each rules}}{{ruleId}}{{#unless @last}},{{/unless}}{{/each}}" >> $GITHUB_OUTPUT
+            # Several rules share this schedule: one "app<TAB>rule" per line
+            {
+              echo 'targets<<QUALYX_EOF'
+{{#each rules}}
+              printf '%s\t%s\n' {{{shellQuote appName}}} {{{shellQuote ruleId}}}
+{{/each}}
+              echo 'QUALYX_EOF'
+            } >> "$GITHUB_OUTPUT"
 {{else}}
-            echo "rule={{rules.[0].ruleId}}" >> $GITHUB_OUTPUT
+            printf 'app=%s\n' {{{shellQuote rules.[0].appName}}} >> "$GITHUB_OUTPUT"
+            printf 'rule=%s\n' {{{shellQuote rules.[0].ruleId}}} >> "$GITHUB_OUTPUT"
 {{/if}}
           fi
 {{/each}}
 
       - name: Run Qualyx tests
+        env:
+          RULE: $\{{ steps.determine-rule.outputs.rule }}
+          APP: $\{{ steps.determine-rule.outputs.app }}
+          TARGETS: $\{{ steps.determine-rule.outputs.targets }}
         run: |
-          RULE="${\{ steps.determine-rule.outputs.rule }}"
-          RULES="${\{ steps.determine-rule.outputs.rules }}"
-          APP="${\{ steps.determine-rule.outputs.app }}"
-
           if [ -n "$RULE" ]; then
-            qualyx run --rule "$RULE" --report --report-dir ./qualyx-reports
-          elif [ -n "$RULES" ]; then
-            # Run multiple rules
-            IFS=',' read -ra RULE_ARRAY <<< "$RULES"
-            for rule in "${RULE_ARRAY[@]}"; do
-              echo "Running rule: $rule"
-              qualyx run --rule "$rule" --report --report-dir ./qualyx-reports || true
-            done
+            qualyx run ${APP:+--app "$APP"} --rule "$RULE" --report --report-dir ./qualyx-reports
+          elif [ -n "$TARGETS" ]; then
+            # Run every target, then fail if any of them failed
+            status=0
+            while IFS=$'\t' read -r app rule; do
+              [ -z "$rule" ] && continue
+              echo "Running $app / $rule"
+              qualyx run --app "$app" --rule "$rule" --report --report-dir ./qualyx-reports || status=1
+            done <<< "$TARGETS"
+            exit $status
           elif [ -n "$APP" ]; then
             qualyx run --app "$APP" --report --report-dir ./qualyx-reports
           else
@@ -134,7 +148,7 @@ jobs:
 {{#each rules}}
 #   {{ruleId}}:
 #     runs-on: ubuntu-latest
-#     if: github.event.schedule == '{{schedule}}' || github.event.inputs.rule == '{{ruleId}}'
+#     if: github.event.schedule == '{{schedule}}' || (github.event.inputs.rule == '{{ruleId}}' && github.event.inputs.app == '{{appName}}')
 #     steps:
 #       - uses: actions/checkout@v4
 #       - uses: actions/setup-node@v4
@@ -143,7 +157,7 @@ jobs:
 #       - run: npm ci
 #       - run: npm install -g @anthropic-ai/claude-code
 #       - run: npx playwright install --with-deps chromium
-#       - run: qualyx run --rule {{ruleId}} --report
+#       - run: qualyx run --app {{{shellQuote appName}}} --rule {{{shellQuote ruleId}}} --report
 #       - uses: actions/upload-artifact@v4
 #         if: always()
 #         with:

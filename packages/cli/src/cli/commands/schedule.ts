@@ -4,7 +4,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Handlebars from 'handlebars';
 import { loadConfig, getScheduledRules, ConfigLoadError } from '@qualyx/core';
-import type { ScheduledRule } from '@qualyx/core';
+import type { ScheduledRule, QualyxConfig } from '@qualyx/core';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -18,6 +18,16 @@ const githubTemplatePath = resolve(__dirname, '../../../templates/github-schedul
 Handlebars.registerHelper('escapeShell', (str: string) => {
   return str.replace(/'/g, "'\\''");
 });
+
+Handlebars.registerHelper('safeFileName', (str: string) => {
+  return str.replace(/[^A-Za-z0-9._-]/g, '_');
+});
+
+// Quote a value for bash. Use with {{{ }}} so Handlebars does not HTML-escape it.
+export function shellQuote(str: string): string {
+  return `'${str.replace(/'/g, "'\\''")}'`;
+}
+Handlebars.registerHelper('shellQuote', shellQuote);
 
 Handlebars.registerHelper('gt', (a: number, b: number) => {
   return a > b;
@@ -113,6 +123,37 @@ export async function runScheduleList(options: ScheduleCommandOptions = {}): Pro
 }
 
 /**
+ * Render the crontab text for a config.
+ */
+export function renderCrontab(
+  config: QualyxConfig,
+  projectPath: string,
+  now: Date = new Date()
+): string {
+  const template = Handlebars.compile(loadTemplate(crontabTemplatePath));
+  return template({
+    rules: getScheduledRules(config),
+    projectPath,
+    generatedAt: now.toISOString(),
+  });
+}
+
+/**
+ * Render the GitHub Actions workflow text for a config.
+ */
+export function renderGithubWorkflow(config: QualyxConfig, now: Date = new Date()): string {
+  const rules = getScheduledRules(config);
+  const template = Handlebars.compile(loadTemplate(githubTemplatePath));
+  return template({
+    rules,
+    // Group rules by schedule for efficient workflow triggers
+    scheduleGroups: groupBySchedule(rules),
+    generatedAt: now.toISOString(),
+    organizationName: config.organization.name,
+  });
+}
+
+/**
  * Generate crontab entries for scheduled rules.
  */
 export async function runScheduleCron(options: ScheduleCommandOptions = {}): Promise<void> {
@@ -128,14 +169,7 @@ export async function runScheduleCron(options: ScheduleCommandOptions = {}): Pro
     }
 
     const projectPath = options.projectPath || process.cwd();
-    const templateSource = loadTemplate(crontabTemplatePath);
-    const template = Handlebars.compile(templateSource);
-
-    const output = template({
-      rules: scheduledRules,
-      projectPath,
-      generatedAt: new Date().toISOString(),
-    });
+    const output = renderCrontab(result.config, projectPath);
 
     if (options.output) {
       writeFileSync(options.output, output, 'utf-8');
@@ -175,18 +209,7 @@ export async function runScheduleGithub(options: ScheduleCommandOptions = {}): P
       return;
     }
 
-    const templateSource = loadTemplate(githubTemplatePath);
-    const template = Handlebars.compile(templateSource);
-
-    // Group rules by schedule for efficient workflow triggers
-    const scheduleGroups = groupBySchedule(scheduledRules);
-
-    const output = template({
-      rules: scheduledRules,
-      scheduleGroups,
-      generatedAt: new Date().toISOString(),
-      organizationName: result.config.organization.name,
-    });
+    const output = renderGithubWorkflow(result.config);
 
     const defaultOutputPath = '.github/workflows/qualyx-scheduled.yml';
 
