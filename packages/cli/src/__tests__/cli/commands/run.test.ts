@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { QualyxConfigSchema } from '@qualyx/core';
 import type { RunResult } from '@qualyx/core';
-import { processIntegrations } from '../../../cli/commands/run.js';
+import { processIntegrations, formatSaveWarning } from '../../../cli/commands/run.js';
 
 const NOW = new Date().toISOString();
 
@@ -143,5 +143,15 @@ describe('processIntegrations', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(output()).toContain('Mailosaur notification skipped');
+  });
+});
+
+describe('formatSaveWarning', () => {
+  it('includes the error message', () => {
+    expect(formatSaveWarning(new Error('boom'))).toContain('boom');
+  });
+
+  it('handles non-Error values', () => {
+    expect(formatSaveWarning('disk full')).toContain('disk full');
   });
 });

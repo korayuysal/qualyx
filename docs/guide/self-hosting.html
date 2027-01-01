@@ -58,7 +58,8 @@ chmod 600 deploy/.env</code></pre></div>
 <div class="code"><span class="label">deploy/.env</span><pre><code>DOMAIN=qa.example.com
 POSTGRES_PASSWORD=          <span class="c"># openssl rand -hex 24</span>
 AUTH_SECRET=                <span class="c"># openssl rand -base64 32</span>
-ANTHROPIC_API_KEY=sk-ant-...</code></pre></div>
+ANTHROPIC_API_KEY=sk-ant-...
+BACKUP_PASSPHRASE=          <span class="c"># openssl rand -base64 32; without it there are no backups</span></code></pre></div>
 <p><code>QUALYX_APP_DB_PASSWORD</code> can stay empty: the deploy script generates it. The same file holds the
 optional settings for single sign-on and integrations, described in <code>.env.example</code>.</p>
 <p>3. Create the shared network once, and point your proxy at <code>qualyx-web:3000</code>. With Caddy, for
@@ -73,17 +74,16 @@ example:</p>
 uses, then builds and starts the containers. Run it again after every <code>git pull</code> to update.</p>
 
 <h2 id="claude">Claude credentials</h2>
-<p>The worker reads <code>deploy/.env</code> and passes its environment to Claude Code, so
-<code>ANTHROPIC_API_KEY</code> there is all it needs. Every run is billed to that key. To use a Claude
-subscription login instead, put its <code>.claude</code> folder in <code>deploy/claude-home/</code>, which the worker
-mounts as its home directory. After changing either, restart the worker:</p>
-<div class="code"><pre><code>docker compose --env-file deploy/.env -f deploy/docker-compose.yml restart worker</code></pre></div>
+<p>The worker takes <code>ANTHROPIC_API_KEY</code> from <code>deploy/.env</code> and gives Claude Code only that
+key. Every run is billed to it. Each service gets only the settings it needs. After changing
+<code>deploy/.env</code>, run the deploy script again:</p>
+<div class="code"><pre><code>APP_DIR=$PWD deploy/scripts/deploy.sh</code></pre></div>
 
 <h2 id="first-admin">First admin</h2>
 <p>Sign-up needs an invite code. Create one for the Default workspace, sign up at
 <code>https://&lt;DOMAIN&gt;/register</code> with it, then make that user a platform admin, who can create
 workspaces and open all of them:</p>
-<div class="code"><pre><code>C=&quot;docker compose --env-file deploy/.env -f deploy/docker-compose.yml&quot;
+<div class="code"><pre><code>C=&quot;docker compose -f deploy/docker-compose.yml&quot;
 $C exec db psql -U qualyx -c &quot;insert into invite_codes (code, workspace_id, role) values (&#x27;&lt;code&gt;&#x27;, &#x27;00000000-0000-4000-8000-000000000001&#x27;, &#x27;admin&#x27;)&quot;
 <span class="c"># after signing up:</span>
 $C exec db psql -U qualyx -c &quot;update users set role = &#x27;admin&#x27; where email = &#x27;&lt;email&gt;&#x27;&quot;</code></pre></div>
@@ -99,7 +99,7 @@ role for new users, and set the session length. Once an admin has signed in thro
 <code>QUALYX_PASSWORD_LOGIN=off</code> turns off password sign-in.</p>
 
 <h2 id="operate">Operate</h2>
-<div class="code"><pre><code>C=&quot;docker compose --env-file deploy/.env -f deploy/docker-compose.yml&quot;
+<div class="code"><pre><code>C=&quot;docker compose -f deploy/docker-compose.yml&quot;
 $C ps                    <span class="c"># status</span>
 $C logs -f worker        <span class="c"># follow the worker</span>
 $C exec db psql -U qualyx</code></pre></div>

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 // deploy/scripts/backup.sh and restore.sh, run like the backup container runs them, with stub pg_dump, pg_restore,
@@ -204,5 +205,108 @@ describe('restore.sh', () => {
     expect(result.status).toBe(3);
     expect(result.out).not.toContain('no backups');
     expect(calls().some((c) => c.startsWith('pg_restore'))).toBe(false);
+  });
+});
+
+describe('settings from the vault', () => {
+  const settingsFile = () => path.join(tmp, 'settings.env');
+
+  it('backs up and restores with the settings file only', () => {
+    fs.writeFileSync(settingsFile(), "POSTGRES_PASSWORD='owner'\nBACKUP_PASSPHRASE='from the vault $x'\n");
+    const env = { SETTINGS_FILE: settingsFile(), BACKUP_PASSPHRASE: '' };
+    expect(run('backup.sh', env).status).toBe(0);
+    const file = path.join(backups, backupFiles()[0]);
+    expect(run('restore.sh', { ...env, PGDATABASE: 'qualyx' }, [file, 'scratch']).status).toBe(0);
+    expect(fs.readFileSync(path.join(tmp, 'restored.dump'), 'utf8')).toBe(DUMP);
+    // The passphrase really came from the file, unchanged
+    expect(run('restore.sh', { BACKUP_PASSPHRASE: PASSPHRASE }, [file, 'scratch']).status).not.toBe(0);
+    expect(run('restore.sh', { BACKUP_PASSPHRASE: 'from the vault $x' }, [file, 'scratch']).status).toBe(0);
+  });
+});
+
+describe('split-env.mjs (self-hosting without a vault)', () => {
+  const split = () => spawnSync(process.execPath, [path.join(SCRIPTS, 'split-env.mjs'), tmp], { encoding: 'utf8' });
+  const settings = (name: string) => parseEnv(fs.readFileSync(path.join(tmp, 'settings', name, '.env'), 'utf8'));
+
+  beforeEach(() => {
+    const gid = process.getgid!();
+    fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({
+      db: { gid, keys: ['POSTGRES_PASSWORD'] },
+      web: { gid, keys: ['DATABASE_URL', 'AUTH_SECRET'], optional: ['FIGMA_TOKEN', 'JIRA_EMAIL'] },
+    }));
+  });
+
+  it('gives each service only its own settings, unchanged and not readable by others', () => {
+    fs.writeFileSync(path.join(tmp, '.env'), 'POSTGRES_PASSWORD=owner\nQUALYX_APP_DB_PASSWORD=app\nAUTH_SECRET="it\'s $1 #2"\nFIGMA_TOKEN=\nJIRA_EMAIL=a@b.test\n');
+    expect(split().status).toBe(0);
+    expect(settings('db')).toEqual({ POSTGRES_PASSWORD: 'owner' });
+    expect(settings('web')).toEqual({
+      DATABASE_URL: 'postgres://qualyx_app:app@db:5432/qualyx', AUTH_SECRET: "it's $1 #2", JIRA_EMAIL: 'a@b.test',
+    });
+    expect(fs.statSync(path.join(tmp, 'settings', 'web', '.env')).mode & 0o777).toBe(0o640);
+
+    // Only a service whose settings changed gets a new file, because deploy.sh restarts on that
+    const inode = (name: string) => fs.statSync(path.join(tmp, 'settings', name, '.env')).ino;
+    const before = { db: inode('db'), web: inode('web') };
+    fs.appendFileSync(path.join(tmp, '.env'), 'FIGMA_TOKEN=new\n');
+    expect(split().status).toBe(0);
+    expect(inode('db')).toBe(before.db);
+    expect(inode('web')).not.toBe(before.web);
+    expect(settings('web').FIGMA_TOKEN).toBe('new');
+  });
+
+  it('refuses a value that sh would run as a command, and writes nothing', () => {
+    const file = path.join(tmp, 'settings.json');
+    const services = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ web: services.web, db: { ...services.db, shell: true } }));
+    fs.writeFileSync(path.join(tmp, '.env'), 'POSTGRES_PASSWORD="it\'s"\nQUALYX_APP_DB_PASSWORD=app\nAUTH_SECRET=x\n');
+    const result = split();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('POSTGRES_PASSWORD');
+    expect(result.stderr).not.toContain("it's");
+    expect(fs.existsSync(path.join(tmp, 'settings'))).toBe(false);
+  });
+
+  it('names a missing setting and writes nothing', () => {
+    fs.writeFileSync(path.join(tmp, '.env'), 'POSTGRES_PASSWORD=owner\nQUALYX_APP_DB_PASSWORD=app\n');
+    const result = split();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('AUTH_SECRET (web)');
+    expect(fs.existsSync(path.join(tmp, 'settings'))).toBe(false);
+  });
+});
+
+describe('which service gets which secret (deploy/settings.json)', () => {
+  const deploy = path.resolve(SCRIPTS, '..');
+  const parts: Record<string, { gid: number; keys: string[]; optional?: string[] }> = JSON.parse(
+    fs.readFileSync(path.join(deploy, 'settings.json'), 'utf8'),
+  );
+  const services = (key: string) =>
+    Object.keys(parts).filter((name) => [...parts[name].keys, ...(parts[name].optional ?? [])].includes(key)).sort();
+
+  it('keeps the database owner and the backup key away from the web app and the worker', () => {
+    expect(services('POSTGRES_PASSWORD')).toEqual(['backup', 'db']);
+    expect(services('BACKUP_PASSPHRASE')).toEqual(['backup']);
+    expect(services('ANTHROPIC_API_KEY')).toEqual(['worker']);
+    expect(services('QUALYX_API_KEY')).toEqual(['web']);
+  });
+
+  it('marks the services that read their settings with sh', () => {
+    expect(Object.keys(parts).filter((name) => (parts[name] as { shell?: boolean }).shell)).toEqual(['db', 'backup']);
+  });
+
+  it('gives the web app every setting it reads', () => {
+    for (const key of ['DATABASE_URL', 'AUTH_SECRET', 'QUALYX_ENCRYPTION_KEY', 'QUALYX_API_KEY', 'QUALYX_API_RATE_LIMIT_PER_MINUTE',
+      'QUALYX_MONTHLY_BUDGET_USD', 'QUALYX_PASSWORD_LOGIN', 'OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_DISPLAY_NAME',
+      'OIDC_ALLOWED_DOMAINS', 'OIDC_TRUST_EMAIL', 'OIDC_DEFAULT_WORKSPACE', 'OIDC_DEFAULT_ROLE', 'OIDC_SESSION_HOURS', 'JIRA_BASE_URL',
+      'JIRA_EMAIL', 'JIRA_API_TOKEN', 'FIGMA_TOKEN', 'MAILOSAUR_API_KEY', 'MAILOSAUR_SERVER_ID']) expect(services(key), key).toContain('web');
+  });
+
+  it('mounts one folder per service and passes no secret through the environment', () => {
+    const compose = fs.readFileSync(path.join(deploy, 'docker-compose.yml'), 'utf8');
+    for (const name of Object.keys(parts)) expect(compose).toContain(`source: "\${SETTINGS_DIR:-/run/qualyx}/${name}", target: /run/settings, read_only: true`);
+    const secrets = Object.values(parts).flatMap((part) => [...part.keys, ...(part.optional ?? [])]);
+    for (const key of new Set(secrets)) expect(compose).not.toMatch(new RegExp(`\\b${key}:|\\$\\{${key}\\b`));
+    expect(compose).not.toMatch(/^\s*env_file:/m);
   });
 });

@@ -6,6 +6,13 @@
 # Env: as backup.sh (PG*, BACKUP_PASSPHRASE, S3_*).
 set -eu
 
+# The container's settings (docker-compose.yml). Read here, so that `docker compose exec backup backup.sh` has them too.
+SETTINGS_FILE=${SETTINGS_FILE:-/run/settings/.env}
+if [ -r "$SETTINGS_FILE" ]; then
+  set -a; . "$SETTINGS_FILE"; set +a
+  export PGPASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:-}}"
+fi
+
 [ $# -eq 2 ] || { echo "usage: restore.sh <file | object name | latest> <database>" >&2; exit 64; }
 source=$1
 target=$2
