@@ -471,4 +471,49 @@ describe('E2E: qualyx history', () => {
     // Either shows history or says no runs found
     expect(result).toBeTruthy();
   });
+
+  it.each(['abc', '-1', '0', '1.5', '10abc'])('should reject --limit=%s', (value) => {
+    let error: { status: number; stderr: string } | undefined;
+    try {
+      execSync(`${CLI} history --limit=${value}`, {
+        encoding: 'utf-8',
+        cwd: process.cwd(),
+        stdio: 'pipe',
+      });
+    } catch (e) {
+      error = e as { status: number; stderr: string };
+    }
+
+    expect(error).toBeDefined();
+    expect(error!.status).toBe(1);
+    expect(error!.stderr).toContain('Must be a positive whole number');
+    expect(error!.stderr).not.toContain('SqliteError');
+    expect(error!.stderr).not.toContain('    at ');
+  });
+
+  it('should accept a positive --limit', () => {
+    const testDir = createTestDir();
+    try {
+      const cli = `npx tsx ${resolve(process.cwd(), 'packages/cli/src/index.ts')}`;
+      execSync(`${cli} history --limit 5`, {
+        encoding: 'utf-8',
+        cwd: testDir,
+        stdio: 'pipe',
+      });
+    } finally {
+      cleanupTestDir(testDir);
+    }
+  });
+});
+
+describe('E2E: qualyx report --help', () => {
+  it('should describe --output as a directory', () => {
+    const result = execSync(`${CLI} report --help`, {
+      encoding: 'utf-8',
+      cwd: process.cwd(),
+    });
+
+    expect(result).toContain('Directory');
+    expect(result).not.toContain('Output path for HTML report');
+  });
 });
