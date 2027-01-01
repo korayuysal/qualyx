@@ -97,7 +97,8 @@ export class QualyxStorage {
       );
 
       for (const test of result.results) {
-        const testId = `${result.runId}-${test.ruleId}`;
+        // Rule IDs are only unique within an app; a JSON array cannot collide the way a joined string can.
+        const testId = JSON.stringify([result.runId, test.appName, test.ruleId]);
         insertTestResult.run(
           testId,
           result.runId,
