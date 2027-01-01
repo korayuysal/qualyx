@@ -13,7 +13,7 @@ vi.mock('@qualyx/core', async (importOriginal) => {
     })),
     Executor: class {
       run = mocks.run;
-      getExecutionPreview = () => [];
+      getExecutionPreview = () => [{}]; // one matching test, or runRun exits with an error
     },
     saveRunResult: vi.fn(),
     sendAllNotifications: mocks.sendAll,
