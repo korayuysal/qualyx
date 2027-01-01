@@ -1,7 +1,9 @@
 # Production stack on the shared server maskly-prod (/opt/qualyx), next to maskly, Lecture Studio and CommMaster.
 # The server's Caddy (maskly repo, infra/Caddyfile) routes app.qualyx.dev (DOMAIN) to qualyx-web over the shared
 # network infra_default. db and worker stay on this project's own network: other projects cannot reach them.
-# Secrets: deploy/.env on the server (copy in 1Password: qualyx-prod-env), never in the repo.
+# Secrets: in the vault, never in the repo or on this disk. vault-env-qualyx.service puts them in memory (/run/qualyx), one
+# folder per service with only what settings.json gives it. They are mounted, not passed as environment: Docker would save those.
+# Without a vault deploy.sh fills deploy/settings from deploy/.env, which also sets SETTINGS_DIR.
 name: qualyx
 
 services:
@@ -10,9 +12,11 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: qualyx
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: qualyx
-    volumes: [db18_data:/var/lib/postgresql]  # Postgres 18 layout; old 16 data stays in db_data
+    entrypoint: [sh, -c, "set -a; . /run/settings/.env; set +a; exec docker-entrypoint.sh postgres"]
+    volumes:
+      - db18_data:/var/lib/postgresql  # Postgres 18 layout; old 16 data stays in db_data
+      - {type: bind, source: "${SETTINGS_DIR:-/run/qualyx}/db", target: /run/settings, read_only: true, bind: {create_host_path: false}}
     mem_limit: 512m
     memswap_limit: 512m
     healthcheck:
@@ -24,17 +28,15 @@ services:
     build: {context: .., dockerfile: deploy/Dockerfile.web}
     restart: unless-stopped
     depends_on: {db: {condition: service_healthy}}
-    env_file: .env  # optional integrations (Jira, Figma, QUALYX_API_KEY)
-    environment: &app
-      # Not the owner: it cannot turn off the audit log's triggers (deploy/scripts/app-role.sql).
-      DATABASE_URL: postgres://qualyx_app:${QUALYX_APP_DB_PASSWORD}@db:5432/qualyx
-      AUTH_SECRET: ${AUTH_SECRET}
-      AUTH_URL: https://${DOMAIN}
+    command: [node, --env-file=/run/settings/.env, apps/web/server.js]
+    environment:
+      AUTH_URL: https://${DOMAIN:-app.qualyx.dev}
       AUTH_TRUST_HOST: "true"
-      APP_URL: https://${DOMAIN}
+      APP_URL: https://${DOMAIN:-app.qualyx.dev}
       QUALYX_SCREENSHOTS_DIR: /var/lib/qualyx/screenshots
     volumes:
       - qualyx_screenshots:/var/lib/qualyx/screenshots
+      - {type: bind, source: "${SETTINGS_DIR:-/run/qualyx}/web", target: /run/settings, read_only: true, bind: {create_host_path: false}}
     networks: {default: {}, infra: {aliases: [qualyx-web]}}
     mem_limit: 768m
     memswap_limit: 768m
@@ -59,24 +61,19 @@ services:
     cpus: "0.25"
 
   # Runs the test jobs: Playwright browsers driven by the Claude CLI. Capped so it cannot starve the other apps.
-  # The agent browses untrusted pages (see SECURITY.md): only the variables the worker reads, no env_file,
+  # The agent browses untrusted pages (see SECURITY.md): only the settings the worker reads (settings.json),
   # no Linux capabilities, a read-only image with scratch space in memory.
   worker:
     build: {context: .., dockerfile: deploy/Dockerfile.worker}
     restart: unless-stopped
     depends_on: {db: {condition: service_healthy}}
+    command: [node, --env-file=/run/settings/.env, packages/worker/dist/index.js]
     environment:
-      DATABASE_URL: postgres://qualyx_app:${QUALYX_APP_DB_PASSWORD}@db:5432/qualyx
-      AUTH_SECRET: ${AUTH_SECRET}  # decrypts stored integrations
-      QUALYX_ENCRYPTION_KEY: ${QUALYX_ENCRYPTION_KEY:-}  # used instead of AUTH_SECRET when set
-      APP_URL: https://${DOMAIN}
+      APP_URL: https://${DOMAIN:-app.qualyx.dev}
       QUALYX_SCREENSHOTS_DIR: /var/lib/qualyx/screenshots
-      HEARTBEAT_URL: ${HEARTBEAT_URL:-}
-      QUALYX_MONTHLY_BUDGET_USD: ${QUALYX_MONTHLY_BUDGET_USD:-}  # scheduled runs check the platform budget too
-      QUALYX_MAX_TEST_BUDGET_USD: ${QUALYX_MAX_TEST_BUDGET_USD:-}  # cap for one Claude attempt
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}  # the only variable Claude gets from here
     volumes:
       - qualyx_screenshots:/var/lib/qualyx/screenshots
+      - {type: bind, source: "${SETTINGS_DIR:-/run/qualyx}/worker", target: /run/settings, read_only: true, bind: {create_host_path: false}}
     read_only: true
     tmpfs:
       - /tmp:size=1g,mode=1777  # Claude's work dirs, Chromium's profile
@@ -98,17 +95,13 @@ services:
       PGHOST: db
       PGUSER: qualyx
       PGDATABASE: qualyx
-      PGPASSWORD: ${POSTGRES_PASSWORD}
-      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
-      BACKUP_HEARTBEAT_URL: ${BACKUP_HEARTBEAT_URL:-}
-      S3_ENDPOINT: ${S3_ENDPOINT:-}
-      S3_BUCKET: ${S3_BUCKET:-}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
-    volumes: [backups:/backups]
+    volumes:
+      - backups:/backups
+      - {type: bind, source: "${SETTINGS_DIR:-/run/qualyx}/backup", target: /run/settings, read_only: true, bind: {create_host_path: false}}
     mem_limit: 256m
-    # A failed backup is logged and pinged (BACKUP_HEARTBEAT_URL/fail), then retried the next night.
-    entrypoint: ["sh", "-c", "while true; do backup.sh || echo 'BACKUP FAILED, next try in 24h'; sleep 86400; done"]
+    # Waits for the database, which may be late after a reboot. A failed backup is logged and pinged (BACKUP_HEARTBEAT_URL/fail),
+    # then retried the next night: sooner would pile up dumps when only the upload fails.
+    entrypoint: ["sh", "-c", "while true; do until pg_isready -q; do sleep 5; done; backup.sh || echo 'BACKUP FAILED, next try in 24h'; sleep 86400; done"]
 
 networks:
   infra:

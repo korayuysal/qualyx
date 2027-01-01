@@ -22,5 +22,6 @@ examples/blue-style
 **/*.db
 
 deploy/claude-home
+deploy/settings
 deploy/caddy_data
 deploy/caddy_config
