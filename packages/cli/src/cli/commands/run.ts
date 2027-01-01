@@ -31,6 +31,11 @@ const CHANNEL_LABELS: Record<NotificationChannelResult['channel'], string> = {
   jira: 'Jira',
 };
 
+export function formatSaveWarning(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return `  Warning: Could not save results to storage: ${message}`;
+}
+
 /**
  * Process integrations (notifications, Jira issues) after a test run.
  */
@@ -131,7 +136,7 @@ export async function runRun(options: RunCommandOptions = {}): Promise<void> {
         saveRunResult(runResult, config);
       } catch (error) {
         // Non-fatal: log warning but continue
-        console.log(chalk.yellow(`  Warning: Could not save results to storage`));
+        console.log(chalk.yellow(formatSaveWarning(error)));
       }
     }
 
