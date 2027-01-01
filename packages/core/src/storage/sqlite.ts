@@ -5,6 +5,17 @@ import type { RunResult, TestResult, StoredRun, StoredTestResult } from '../type
 
 const DEFAULT_DB_PATH = '.qualyx/history.db';
 
+/** Thrown when a run ID prefix matches more than one run. */
+export class AmbiguousRunIdError extends Error {
+  constructor(
+    public readonly prefix: string,
+    public readonly matches: string[]
+  ) {
+    super(`Run ID "${prefix}" is ambiguous; it matches: ${matches.join(', ')}`);
+    this.name = 'AmbiguousRunIdError';
+  }
+}
+
 /**
  * SQLite storage for test run history.
  */
@@ -138,18 +149,27 @@ export class QualyxStorage {
   }
 
   /**
-   * Get a run by ID.
+   * Get a run by full ID or unique ID prefix.
+   * Throws AmbiguousRunIdError if a prefix matches more than one run.
    */
   getRun(runId: string): RunResult | null {
-    const row = this.db
+    const exact = this.db
       .prepare('SELECT * FROM runs WHERE id = ?')
       .get(runId) as StoredRun | undefined;
-
-    if (!row) {
-      return null;
+    if (exact) {
+      return this.rowToRunResult(exact);
     }
 
-    return this.rowToRunResult(row);
+    // Escape LIKE wildcards so the input is always a literal prefix.
+    const escaped = runId.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const rows = this.db
+      .prepare(`SELECT * FROM runs WHERE id LIKE ? || '%' ESCAPE '\\' ORDER BY started_at DESC LIMIT 2`)
+      .all(escaped) as StoredRun[];
+
+    if (rows.length > 1) {
+      throw new AmbiguousRunIdError(runId, rows.map((r) => r.id));
+    }
+    return rows[0] ? this.rowToRunResult(rows[0]) : null;
   }
 
   /**

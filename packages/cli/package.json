@@ -42,7 +42,8 @@
   "devDependencies": {
     "@types/node": "^26",
     "tsx": "^4.23.15",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "yaml": "^2.7.0"
   },
   "files": [
     "dist",

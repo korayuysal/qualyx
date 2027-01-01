@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { existsSync, unlinkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { QualyxStorage } from '@qualyx/core';
+import type { RunResult } from '@qualyx/core';
 
 const CLI = 'npx tsx packages/cli/src/index.ts';
 
@@ -519,5 +521,77 @@ describe('E2E: qualyx report --help', () => {
 
     expect(result).toContain('Directory');
     expect(result).not.toContain('Output path for HTML report');
+  });
+});
+
+describe('E2E: run ID lookup in history and report', () => {
+  const ID_A = 'aaaa1111-0000-4000-8000-000000000000';
+  const ID_B = 'aaaa2222-0000-4000-8000-000000000000';
+  const ID_C = 'bbbb3333-0000-4000-8000-000000000000';
+  const CLI_ABS = `npx tsx ${resolve(process.cwd(), 'packages/cli/src/index.ts')}`;
+  let testDir: string;
+
+  function makeRun(runId: string, startedAt: string): RunResult {
+    return {
+      runId,
+      startedAt,
+      completedAt: startedAt,
+      duration: 1,
+      totalTests: 0,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      results: [],
+      environment: 'test',
+    };
+  }
+
+  function runCli(args: string): { status: number; stdout: string; stderr: string } {
+    const result = spawnSync(`${CLI_ABS} ${args}`, {
+      encoding: 'utf-8',
+      cwd: testDir,
+      shell: true,
+    });
+    return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  beforeEach(() => {
+    testDir = createTestDir();
+    const storage = new QualyxStorage(resolve(testDir, '.qualyx/history.db'));
+    storage.saveRun(makeRun(ID_A, '2026-01-01T00:00:00.000Z'));
+    storage.saveRun(makeRun(ID_B, '2026-01-02T00:00:00.000Z'));
+    storage.saveRun(makeRun(ID_C, '2026-01-03T00:00:00.000Z'));
+    storage.close();
+  });
+
+  afterEach(() => {
+    cleanupTestDir(testDir);
+  });
+
+  it('history prints the full run ID', () => {
+    const { stdout } = runCli('history');
+    expect(stdout).toContain(ID_A);
+    expect(stdout).not.toContain('...');
+  });
+
+  it('report accepts an ID prefix', () => {
+    const { status, stdout } = runCli(`report --run-id bbbb -o ${testDir}`);
+    expect(status).toBe(0);
+    expect(stdout).toContain(`Run ID: ${ID_C}`);
+  });
+
+  it('report fails on an ambiguous prefix and lists the matches', () => {
+    const { status, stderr } = runCli('report --run-id aaaa');
+    expect(status).toBe(1);
+    expect(stderr).toContain('matches more than one run');
+    expect(stderr).toContain(ID_A);
+    expect(stderr).toContain(ID_B);
+  });
+
+  it('report fails with a not-found message for an unknown ID', () => {
+    const { status, stderr, stdout } = runCli('report --run-id 00000000');
+    expect(status).toBe(1);
+    expect(stderr).toContain('No run found with ID "00000000"');
+    expect(stdout).not.toContain('No test runs found in history');
   });
 });

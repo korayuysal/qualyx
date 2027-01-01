@@ -4,7 +4,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Handlebars from 'handlebars';
 import { loadConfig, getScheduledRules, ConfigLoadError } from '@qualyx/core';
-import type { ScheduledRule } from '@qualyx/core';
+import type { ScheduledRule, QualyxConfig } from '@qualyx/core';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -15,6 +15,12 @@ const githubTemplatePath = resolve(__dirname, '../../../templates/github-schedul
 // Note: paths resolve from dist/cli/commands/ → ../../../templates/ → packages/cli/templates/
 
 // Register Handlebars helpers
+// Quote a value for bash. Use with {{{ }}} so Handlebars does not HTML-escape it.
+export function shellQuote(str: string): string {
+  return `'${str.replace(/'/g, "'\\''")}'`;
+}
+Handlebars.registerHelper('shellQuote', shellQuote);
+
 Handlebars.registerHelper('gt', (a: number, b: number) => {
   return a > b;
 });
@@ -109,6 +115,21 @@ export async function runScheduleList(options: ScheduleCommandOptions = {}): Pro
 }
 
 /**
+ * Render the GitHub Actions workflow text for a config.
+ */
+export function renderGithubWorkflow(config: QualyxConfig, now: Date = new Date()): string {
+  const rules = getScheduledRules(config);
+  const template = Handlebars.compile(loadTemplate(githubTemplatePath));
+  return template({
+    rules,
+    // Group rules by schedule for efficient workflow triggers
+    scheduleGroups: groupBySchedule(rules),
+    generatedAt: now.toISOString(),
+    organizationName: config.organization.name,
+  });
+}
+
+/**
  * Generate crontab entries for scheduled rules.
  */
 export async function runScheduleCron(options: ScheduleCommandOptions = {}): Promise<void> {
@@ -150,10 +171,6 @@ export async function runScheduleCron(options: ScheduleCommandOptions = {}): Pro
 }
 
 class InvalidScheduleError extends Error {}
-
-function shellQuote(s: string): string {
-  return "'" + s.replace(/'/g, "'\\''") + "'";
-}
 
 // Cron turns an unescaped % into a newline; Vixie cron and cronie drop the backslash.
 function cronEscape(cmd: string): string {
@@ -226,18 +243,7 @@ export async function runScheduleGithub(options: ScheduleCommandOptions = {}): P
       return;
     }
 
-    const templateSource = loadTemplate(githubTemplatePath);
-    const template = Handlebars.compile(templateSource);
-
-    // Group rules by schedule for efficient workflow triggers
-    const scheduleGroups = groupBySchedule(scheduledRules);
-
-    const output = template({
-      rules: scheduledRules,
-      scheduleGroups,
-      generatedAt: new Date().toISOString(),
-      organizationName: result.config.organization.name,
-    });
+    const output = renderGithubWorkflow(result.config);
 
     const defaultOutputPath = '.github/workflows/qualyx-scheduled.yml';
 

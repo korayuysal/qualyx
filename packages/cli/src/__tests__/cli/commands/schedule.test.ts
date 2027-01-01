@@ -1,124 +1,191 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ScheduledRule } from '@qualyx/core';
-import { renderCrontab } from '../../../cli/commands/schedule.js';
+import YAML from 'yaml';
+import { parseConfigFromYaml } from '@qualyx/core';
+import { renderGithubWorkflow, shellQuote } from '../../../cli/commands/schedule.js';
 
-const ID = "smoke test 'a'";
-const LOGS = ['/tmp/qualyx-shop-smoke_test__a_.log', '/tmp/qualyx-admin-smoke_test__a_.log'];
-
-function rule(over: Partial<ScheduledRule> = {}): ScheduledRule {
-  return {
-    appName: 'shop',
-    ruleId: ID,
-    ruleName: 'Smoke',
-    schedule: '0 7 * * *',
-    severity: 'high',
-    ...over,
-  };
+function app(name: string, rules: Array<{ id: string; schedule: string }>): string {
+  const ruleYaml = rules
+    .map(
+      (r) => `      - id: ${JSON.stringify(r.id)}
+        name: Rule ${JSON.stringify(r.id)}
+        severity: high
+        schedule: '${r.schedule}'
+        steps:
+          - Open the page
+        validations:
+          - Page loads`
+    )
+    .join('\n');
+  return `  - name: ${name}
+    url: https://example.com
+    rules:
+${ruleYaml}`;
 }
 
-/** Command part of each non-comment line, as cron hands it to sh. */
-function commands(output: string): string[] {
-  return output
-    .split('\n')
-    .filter((l) => l.trim() && !l.startsWith('#'))
-    .map((l) => l.split(/\s+/).slice(5).join(' ').replace(/\\%/g, '%'));
+function makeConfig(extra: Array<{ id: string; schedule: string }> = []) {
+  const yaml = `organization:
+  name: Test
+apps:
+${app('shop', [
+  { id: 'login', schedule: '0 7 * * *' },
+  { id: 'checkout', schedule: '0 9 * * 1' },
+  ...extra,
+])}
+${app('admin', [{ id: 'login', schedule: '0 7 * * *' }])}
+`;
+  return parseConfigFromYaml(yaml, {}).config;
 }
 
-function rawLines(output: string): string[] {
-  return output.split('\n').filter((l) => l.trim() && !l.startsWith('#'));
+type Workflow = {
+  on: { schedule: Array<{ cron: string }> };
+  jobs: { test: { steps: Array<{ name: string; run?: string }> } };
+};
+
+function stepScript(output: string, name: string): string {
+  const wf = YAML.parse(output) as Workflow;
+  const step = wf.jobs.test.steps.find((s) => s.name === name);
+  if (!step?.run) throw new Error(`step not found: ${name}`);
+  return step.run;
 }
 
-describe('renderCrontab', () => {
-  let root: string;
-  let projectPath: string;
-  let bin: string;
-  let argvFile: string;
-  let cwdFile: string;
+describe('schedule github', () => {
+  let dir: string;
 
-  beforeAll(() => {
-    root = mkdtempSync(join(tmpdir(), 'qualyx-cron-'));
-    projectPath = join(root, "it's R&D 100%");
-    mkdirSync(projectPath, { recursive: true });
-    bin = join(root, 'bin');
-    mkdirSync(bin);
-    argvFile = join(root, 'argv.txt');
-    cwdFile = join(root, 'cwd.txt');
-    const stub = join(bin, 'qualyx');
-    writeFileSync(
-      stub,
-      `#!/bin/sh\nprintf '%s\\n' "$@" > '${argvFile}'\npwd > '${cwdFile}'\n`
-    );
-    chmodSync(stub, 0o755);
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'qualyx-schedule-'));
   });
 
-  afterAll(() => {
-    rmSync(root, { recursive: true, force: true });
-    for (const f of LOGS) rmSync(f, { force: true });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  const render = (rules: ScheduledRule[]) =>
-    renderCrontab(rules, projectPath, '2025-01-01T00:00:00.000Z');
-
-  function runCommand(cmd: string): void {
-    execFileSync('sh', ['-c', cmd], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  function runScript(script: string, env: Record<string, string>) {
+    const file = join(dir, 'script.sh');
+    writeFileSync(file, script);
+    return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', file], {
+      cwd: dir,
+      encoding: 'utf-8',
+      env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, ...env },
     });
   }
 
-  it('has no HTML escapes', () => {
-    const out = render([rule(), rule({ appName: 'admin' })]);
-    expect(out).not.toMatch(/&#x27;|&amp;|&#x3D;/);
+  function stubQualyx(failForApp?: string) {
+    const bin = join(dir, 'bin');
+    const stub = join(bin, 'qualyx');
+    const body = `#!/bin/bash
+echo "$*" >> "${join(dir, 'calls.log')}"
+${failForApp ? `case "$*" in *"--app ${failForApp} "*) exit 1;; esac` : ''}
+exit 0
+`;
+    spawnSync('mkdir', ['-p', bin]);
+    writeFileSync(stub, body);
+    chmodSync(stub, 0o755);
+  }
+
+  it('renders valid YAML with one cron per schedule', () => {
+    const out = renderGithubWorkflow(makeConfig());
+    const wf = YAML.parse(out) as Workflow;
+    expect(wf.on.schedule.map((s) => s.cron)).toEqual(['0 7 * * *', '0 9 * * 1']);
   });
 
-  it('escapes % and produces valid shell', () => {
-    const out = render([rule(), rule({ appName: 'admin' })]);
-    for (const line of rawLines(out)) {
-      const cmd = line.split(/\s+/).slice(5).join(' ');
-      expect(cmd).not.toMatch(/(^|[^\\])%/);
+  it('keeps GitHub expressions intact and HTML escapes out', () => {
+    const out = renderGithubWorkflow(makeConfig());
+    expect(out).toContain('${{ github.event.schedule }}');
+    expect(out).toContain('${{ steps.determine-rule.outputs.rule }}');
+    expect(out).toContain('${{ steps.determine-rule.outputs.app }}');
+    expect(out).toContain('${{ steps.determine-rule.outputs.targets }}');
+    expect(out).not.toContain('${\\{');
+    expect(out).not.toContain('&#x27;');
+    expect(out).not.toContain('&amp;');
+  });
+
+  it('never puts a GitHub expression inside a run script', () => {
+    const out = renderGithubWorkflow(makeConfig());
+    for (const name of ['Determine which rule to run', 'Run Qualyx tests']) {
+      expect(stepScript(out, name)).not.toContain('${{');
     }
-    for (const cmd of commands(out)) {
-      expect(() => execFileSync('sh', ['-n', '-c', cmd])).not.toThrow();
-    }
   });
 
-  it('runs only its own app and rule', () => {
-    const out = render([rule(), rule({ appName: 'admin' })]);
-    const [shop, admin] = commands(out);
-
-    runCommand(shop);
-    expect(readFileSync(argvFile, 'utf-8').split('\n').slice(0, -1)).toEqual([
-      'run', '--app', 'shop', '--rule', ID, '--report',
-    ]);
-    expect(readFileSync(cwdFile, 'utf-8').trim().endsWith("it's R&D 100%")).toBe(true);
-    expect(existsSync(LOGS[0])).toBe(true);
-
-    runCommand(admin);
-    expect(readFileSync(argvFile, 'utf-8')).toContain('admin');
-    expect(existsSync(LOGS[1])).toBe(true);
+  it('sends --app with every --rule', () => {
+    const out = renderGithubWorkflow(makeConfig());
+    const lines = out.split('\n').filter((l) => l.includes('--rule'));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toContain('--app');
   });
 
-  it('does not run shell code from a rule ID', () => {
-    const marker = join(root, 'pwned');
-    const out = render([rule({ ruleId: `a\`touch ${marker}\`` })]);
-    runCommand(commands(out)[0]);
-    expect(existsSync(marker)).toBe(false);
-    rmSync(`/tmp/qualyx-shop-${`a\`touch ${marker}\``.replace(/[^A-Za-z0-9._-]/g, '_')}.log`, {
-      force: true,
-    });
+  it('fails the loop when one target fails but still runs the others', () => {
+    const script = stepScript(renderGithubWorkflow(makeConfig()), 'Run Qualyx tests');
+    stubQualyx('admin');
+    const res = runScript(script, { TARGETS: 'shop\tlogin\nadmin\tlogin' });
+    expect(res.status).not.toBe(0);
+    const calls = readFileSync(join(dir, 'calls.log'), 'utf-8');
+    expect(calls).toContain('--app shop --rule login');
+    expect(calls).toContain('--app admin --rule login');
   });
 
-  it('keeps a newline in a rule name on one comment line', () => {
-    const out = render([rule({ ruleName: 'x\n* * * * * evil' })]);
-    expect(rawLines(out)).toHaveLength(1);
+  it('passes when every target passes', () => {
+    const script = stepScript(renderGithubWorkflow(makeConfig()), 'Run Qualyx tests');
+    stubQualyx();
+    const res = runScript(script, { TARGETS: 'shop\tlogin\nadmin\tlogin' });
+    expect(res.status).toBe(0);
   });
 
-  it('rejects bad schedules and accepts @daily', () => {
-    expect(() => render([rule({ schedule: '0 7 * * * extra' })])).toThrow(/invalid schedule/);
-    expect(() => render([rule({ schedule: '0 7 * *\n* * * * * x' })])).toThrow(/invalid schedule/);
-    expect(() => render([rule({ schedule: '@daily' })])).not.toThrow();
+  it('runs a single app and rule together', () => {
+    const script = stepScript(renderGithubWorkflow(makeConfig()), 'Run Qualyx tests');
+    stubQualyx();
+    const res = runScript(script, { APP: 'shop', RULE: 'checkout' });
+    expect(res.status).toBe(0);
+    expect(readFileSync(join(dir, 'calls.log'), 'utf-8')).toContain('--app shop --rule checkout');
+  });
+
+  it('writes all targets for a shared schedule', () => {
+    const script = stepScript(renderGithubWorkflow(makeConfig()), 'Determine which rule to run');
+    const outFile = join(dir, 'out.txt');
+    const res = runScript(script, { CURRENT_CRON: '0 7 * * *', GITHUB_OUTPUT: outFile });
+    expect(res.status).toBe(0);
+    const out = readFileSync(outFile, 'utf-8');
+    expect(out).toContain('shop\tlogin');
+    expect(out).toContain('admin\tlogin');
+  });
+
+  it('writes app and rule for a single-rule schedule', () => {
+    const script = stepScript(renderGithubWorkflow(makeConfig()), 'Determine which rule to run');
+    const outFile = join(dir, 'out.txt');
+    const res = runScript(script, { CURRENT_CRON: '0 9 * * 1', GITHUB_OUTPUT: outFile });
+    expect(res.status).toBe(0);
+    const out = readFileSync(outFile, 'utf-8');
+    expect(out).toContain('app=shop\n');
+    expect(out).toContain('rule=checkout\n');
+  });
+
+  it('passes manual dispatch inputs as data, not code', () => {
+    const script = stepScript(renderGithubWorkflow(makeConfig()), 'Determine which rule to run');
+    const outFile = join(dir, 'out.txt');
+    const evil = '"; touch pwned; "';
+    const res = runScript(script, { INPUT_RULE: evil, INPUT_APP: 'shop', GITHUB_OUTPUT: outFile });
+    expect(res.status).toBe(0);
+    expect(readFileSync(outFile, 'utf-8')).toContain(`rule=${evil}\n`);
+    expect(existsSync(join(dir, 'pwned'))).toBe(false);
+  });
+
+  it('handles a rule ID with quotes safely', () => {
+    const evilId = "x'; touch pwned; '";
+    const out = renderGithubWorkflow(makeConfig([{ id: evilId, schedule: '0 5 * * *' }]));
+    const script = stepScript(out, 'Determine which rule to run');
+    const outFile = join(dir, 'out.txt');
+    const res = runScript(script, { CURRENT_CRON: '0 5 * * *', GITHUB_OUTPUT: outFile });
+    expect(res.status).toBe(0);
+    expect(readFileSync(outFile, 'utf-8')).toContain(`rule=${evilId}\n`);
+    expect(existsSync(join(dir, 'pwned'))).toBe(false);
+  });
+});
+
+describe('shellQuote', () => {
+  it('wraps in single quotes and escapes embedded ones', () => {
+    expect(shellQuote("a'b")).toBe("'a'\\''b'");
   });
 });
