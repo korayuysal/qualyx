@@ -1,4 +1,4 @@
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 import { runInit } from './commands/init.js';
 import { runValidate } from './commands/validate.js';
 import { runList } from './commands/list.js';
@@ -8,6 +8,13 @@ import { registerFeatureVerifyCommand } from './commands/feature-verify.js';
 import { runAgentInstall, runAgentHook } from './commands/agent.js';
 
 const VERSION = '0.3.0';
+
+function parsePositiveInt(value: string): number {
+  if (!/^\d+$/.test(value) || Number(value) < 1 || !Number.isSafeInteger(Number(value))) {
+    throw new InvalidArgumentError('Must be a positive whole number.');
+  }
+  return Number(value);
+}
 
 export function createCli(): Command {
   const program = new Command();
@@ -156,7 +163,7 @@ export function createCli(): Command {
     .command('report')
     .description('View or regenerate the last test report')
     .option('-c, --config <path>', 'Path to configuration file')
-    .option('-o, --output <path>', 'Output path for HTML report')
+    .option('-o, --output <dir>', 'Directory to write the HTML report to (default: ./qualyx-reports)')
     .option('--run-id <id>', 'Generate report for specific run ID')
     .action(async (options) => {
       const { getLatestRunResult, getRunResult, generateHtmlReport, loadConfig } = await import('@qualyx/core');
@@ -201,14 +208,14 @@ export function createCli(): Command {
   program
     .command('history')
     .description('View test run history')
-    .option('-l, --limit <number>', 'Number of runs to show', '10')
+    .option('-l, --limit <number>', 'Number of runs to show (positive whole number)', parsePositiveInt, 10)
     .option('--failed', 'Show only failed runs')
     .option('-f, --format <format>', 'Output format: table or json', 'table')
     .action(async (options) => {
       const { getRecentRunResults, getFailedRunResults } = await import('@qualyx/core');
       const chalk = (await import('chalk')).default;
 
-      const limit = parseInt(options.limit, 10);
+      const limit: number = options.limit;
       const runs = options.failed ? getFailedRunResults(limit) : getRecentRunResults(limit);
 
       if (runs.length === 0) {

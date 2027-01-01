@@ -279,6 +279,7 @@ View or regenerate test reports.
 ```bash
 qualyx report
 qualyx report --run-id abc123
+qualyx report --output ./reports  # writes report-<id>.html into this directory
 ```
 
 ### `qualyx history`
@@ -287,7 +288,7 @@ View test run history.
 
 ```bash
 qualyx history
-qualyx history --limit 20
+qualyx history --limit 20         # must be a positive whole number
 qualyx history --failed
 qualyx history --format json
 ```
