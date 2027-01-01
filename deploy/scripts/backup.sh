@@ -8,6 +8,13 @@
 #      S3_PREFIX (qualyx), S3_PROVIDER (Cloudflare), S3_REGION (auto).
 set -eu
 
+# The container's settings (docker-compose.yml). Read here, so that `docker compose exec backup backup.sh` has them too.
+SETTINGS_FILE=${SETTINGS_FILE:-/run/settings/.env}
+if [ -r "$SETTINGS_FILE" ]; then
+  set -a; . "$SETTINGS_FILE"; set +a
+  export PGPASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:-}}"
+fi
+
 BACKUP_DIR=${BACKUP_DIR:-/backups}
 BACKUP_KEEP_DAYS=${BACKUP_KEEP_DAYS:-14}
 S3_PREFIX=${S3_PREFIX:-qualyx}

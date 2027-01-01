@@ -22,7 +22,7 @@ sometimes. What the agent can reach is what an attacker can reach:
 - The browser is blocked from localhost, private ranges, link-local/metadata and the compose service names.
   This is defence in depth, not a boundary: DNS names that resolve to private addresses get through.
 - Scenario YAML no longer fills `${VAR}` from the worker's environment (it could print `${AUTH_SECRET}` into a prompt).
-- Worker container: only the variables it reads, no `env_file`; read-only image, scratch space in tmpfs,
+- Worker container: only the settings it reads (`settings.json`), mounted from memory; read-only image, scratch space in tmpfs,
   `cap_drop: ALL`, `no-new-privileges`, `pids_limit`; not on the shared `infra` network.
 - Claude uses a Console API key (with a spend limit) instead of a mounted personal login; cost per test and per run is
   in each run's result JSON (`costUsd`).
@@ -31,7 +31,7 @@ sometimes. What the agent can reach is what an attacker can reach:
 
 1. **Rotate everything the old worker exposed to the agent**, right after this ships: `AUTH_SECRET` (re-encrypt
    stored integrations first, or set `QUALYX_ENCRYPTION_KEY` to the old value before changing it; everyone signs in
-   again), `POSTGRES_PASSWORD` and `QUALYX_APP_DB_PASSWORD` (`ALTER ROLE ... PASSWORD ...`), `QUALYX_API_KEY`,
+   again), `POSTGRES_PASSWORD` (`ALTER ROLE ... PASSWORD ...`) and the one in `DATABASE_URL` (a deploy sets it), `QUALYX_API_KEY`,
    `OIDC_CLIENT_SECRET`, Jira/Figma/Slack tokens, and sign out the old Claude login (`deploy/claude-home`, then delete
    it). Assume they were read.
 2. **Spend limit and alerts** in the Anthropic Console for the worker's key (monthly limit $100, email alert at 50%
