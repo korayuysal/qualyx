@@ -319,6 +319,74 @@ apps:
   });
 });
 
+describe('E2E: qualyx run with unmatched filters', () => {
+  let testDir: string;
+  let configPath: string;
+
+  beforeEach(() => {
+    testDir = createTestDir();
+    configPath = resolve(testDir, 'run-config.yml');
+
+    writeFileSync(configPath, `
+organization:
+  name: Test Organization
+
+apps:
+  - name: example-site
+    url: https://example.com
+    rules:
+      - id: homepage-load
+        name: Homepage loads correctly
+        severity: critical
+        steps:
+          - Navigate to the homepage
+        validations:
+          - Page title is visible
+      - id: check-links
+        name: Check navigation links
+        severity: high
+        steps:
+          - Navigate to homepage
+        validations:
+          - Navigation links are visible
+`);
+  });
+
+  afterEach(() => {
+    cleanupTestDir(testDir);
+  });
+
+  function expectNoMatch(args: string): void {
+    try {
+      execSync(`${CLI} run --config ${configPath} ${args}`, {
+        encoding: 'utf-8',
+        cwd: process.cwd(),
+        stdio: 'pipe',
+      });
+      expect.fail('Should have thrown');
+    } catch (error: any) {
+      expect(error.status).toBe(1);
+      expect(error.stdout).toContain('No tests match the specified filters');
+      expect(error.stdout).toContain('example-site');
+      expect(error.stdout).toContain('homepage-load');
+      expect(error.stdout).toContain('check-links');
+      expect(error.stdout).not.toContain('Claude Code CLI');
+    }
+  }
+
+  it('should exit 1 when --rule matches nothing', () => {
+    expectNoMatch('--rule does-not-exist');
+  });
+
+  it('should exit 1 when --app matches nothing', () => {
+    expectNoMatch('--app wrong-name');
+  });
+
+  it('should exit 1 in dry-run when nothing matches', () => {
+    expectNoMatch('--dry-run --rule does-not-exist');
+  });
+});
+
 describe('E2E: qualyx schedule', () => {
   let testDir: string;
   let configPath: string;
