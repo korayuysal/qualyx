@@ -174,7 +174,7 @@ class InvalidScheduleError extends Error {}
 
 // Cron turns an unescaped % into a newline; Vixie cron and cronie drop the backslash.
 function cronEscape(cmd: string): string {
-  return cmd.replace(/%/g, '\\%');
+  return cmd.replace(/%/g, "''\\%");
 }
 
 function logSlug(s: string): string {
