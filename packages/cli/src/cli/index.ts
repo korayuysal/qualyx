@@ -16,6 +16,13 @@ function parsePositiveInt(value: string): number {
   return Number(value);
 }
 
+function parseNonNegativeInt(value: string): number {
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new InvalidArgumentError('Must be a whole number (0 or more).');
+  }
+  return Number(value);
+}
+
 export function createCli(): Command {
   const program = new Command();
 
@@ -65,10 +72,10 @@ export function createCli(): Command {
     .option('--dry-run', 'Preview tests without executing')
     .option('--headed', 'Run browser in headed mode (visible)')
     .option('-v, --verbose', 'Show detailed output')
-    .option('--retries <number>', 'Number of retries on failure', parseInt)
-    .option('--timeout <ms>', 'Timeout per test in milliseconds', parseInt)
+    .option('--retries <number>', 'Number of retries on failure (0 or more)', parseNonNegativeInt)
+    .option('--timeout <ms>', 'Timeout per test in milliseconds (greater than 0)', parsePositiveInt)
     .option('--parallel', 'Run tests in parallel')
-    .option('--max-parallel <number>', 'Maximum number of parallel tests', parseInt)
+    .option('--max-parallel <number>', 'Maximum number of parallel tests (greater than 0)', parsePositiveInt)
     .option('--collect-metrics', 'Collect performance metrics during tests')
     .option('--report', 'Generate HTML report')
     .option('--report-dir <path>', 'Directory for HTML reports', './qualyx-reports')
