@@ -384,6 +384,65 @@ describe('Executor', () => {
     }
   });
 
+  describe('setup failure', () => {
+    const setupFailure = { status: 'failed' as const, steps: [], validations: [], error: 'Login button not found' };
+    const twoRules = mockApp.rules.slice(0, 2);
+    const configWith = (rules: Rule[], extra: Partial<QualyxConfig> = {}): QualyxConfig => ({
+      organization: { name: 'Org' },
+      apps: [{ ...mockApp, setup: ['Log in'], rules }],
+      ...extra,
+    });
+
+    for (const parallel of [false, true]) {
+      it(`fails every test of the app without running it (${parallel ? 'parallel' : 'sequential'})`, async () => {
+        vi.mocked(runClaude).mockResolvedValueOnce(setupFailure);
+        const onTestComplete = vi.fn();
+
+        const result = await new Executor(configWith(twoRules), {
+          retries: 0,
+          parallel,
+          maxParallel: 2,
+          callbacks: { onTestComplete },
+        }).run();
+
+        expect(result).toMatchObject({ failed: 2, skipped: 0, passed: 0 });
+        expect(result.results.every((r) => r.status === 'failed')).toBe(true);
+        expect(result.results.every((r) => r.error === 'Setup failed: Login button not found')).toBe(true);
+        expect(runClaude).toHaveBeenCalledTimes(1);
+        expect(onTestComplete).toHaveBeenCalledTimes(2);
+        expect(onTestComplete.mock.calls.every(([r]) => r.status === 'failed')).toBe(true);
+      });
+    }
+
+    it('fails the tests when the setup call throws', async () => {
+      vi.mocked(runClaude).mockRejectedValueOnce(new Error('spawn failed'));
+
+      const result = await new Executor(configWith(twoRules), { retries: 0 }).run();
+
+      expect(result.failed).toBe(2);
+      expect(result.results[0].error).toBe('Setup failed: spawn failed');
+    });
+
+    it('still runs a rule that skips setup', async () => {
+      vi.mocked(runClaude).mockResolvedValueOnce(setupFailure);
+      const rules: Rule[] = [twoRules[0], { ...twoRules[1], skip_setup: true }];
+
+      const result = await new Executor(configWith(rules), { retries: 0 }).run();
+
+      expect(result.results.map((r) => r.status)).toEqual(['failed', 'passed']);
+    });
+
+    it('redacts the Mailosaur key from the setup error', async () => {
+      const apiKey = 'mailosaur-secret-key';
+      vi.mocked(runClaude).mockResolvedValueOnce({ ...setupFailure, error: `curl -u ${apiKey}: failed` });
+      const config = configWith(twoRules, { integrations: { mailosaur: { api_key: apiKey, server_id: 'abc' } } } as never);
+
+      const result = await new Executor(config, { retries: 0 }).run();
+
+      expect(result.results[0].error).toBe('Setup failed: curl -u [redacted]: failed');
+    });
+  });
+
   it('passes the screenshot folder and private-network blocking to Claude', async () => {
     await new Executor(mockConfig, { retries: 0, screenshotDir: '/shots/run-1', blockPrivateNetwork: true }).run();
 

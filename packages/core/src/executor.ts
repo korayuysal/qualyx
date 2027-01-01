@@ -150,15 +150,20 @@ export class Executor {
       }
 
       // Run setup if needed and not skipped
-      if (!rule.skip_setup && app.setup?.length && !this.setupCompleted.has(app.name)) {
+      if (
+        !rule.skip_setup &&
+        app.setup?.length &&
+        !this.setupCompleted.has(app.name) &&
+        !this.setupErrors.has(app.name)
+      ) {
         await this.runSetup(app);
       }
 
       // Check if setup failed for this app
       if (this.setupErrors.has(app.name) && !rule.skip_setup) {
-        const skipResult = this.createSkipResult(app, rule, `Setup failed: ${this.setupErrors.get(app.name)}`);
-        results.push(skipResult);
-        await this.callbacks.onTestComplete?.(skipResult);
+        const failedResult = this.createSetupFailedResult(app, rule);
+        results.push(failedResult);
+        await this.callbacks.onTestComplete?.(failedResult);
         continue;
       }
 
@@ -200,9 +205,9 @@ export class Executor {
           results.push(skipResult);
           await this.callbacks.onTestComplete?.(skipResult);
         } else if (this.setupErrors.has(app.name) && !rule.skip_setup) {
-          const skipResult = this.createSkipResult(app, rule, `Setup failed: ${this.setupErrors.get(app.name)}`);
-          results.push(skipResult);
-          await this.callbacks.onTestComplete?.(skipResult);
+          const failedResult = this.createSetupFailedResult(app, rule);
+          results.push(failedResult);
+          await this.callbacks.onTestComplete?.(failedResult);
         } else {
           const result = await this.executeTest(app, rule);
           results.push(result);
@@ -234,6 +239,19 @@ export class Executor {
   private createStopResult(app: App, rule: Rule): TestResult {
     const reason = this.stopReason;
     return this.createSkipResult(app, rule, `[${reason?.code}] ${reason?.message}`);
+  }
+
+  /** Setup broke, so nothing was verified: that is a failure, not a skip. */
+  private createSetupFailedResult(app: App, rule: Rule): TestResult {
+    return {
+      ...this.createSkipResult(app, rule, `Setup failed: ${this.setupErrors.get(app.name)}`),
+      status: 'failed',
+    };
+  }
+
+  /** Setup errors reach reports and notifications, so they get the same redaction as test output. */
+  private redactSetupError(message: string): string {
+    return redactSecrets(message, [this.config.integrations?.mailosaur?.api_key ?? '']);
   }
 
   /** Add to the run's total cost and report it when it grew. */
@@ -463,11 +481,12 @@ export class Executor {
         this.setupCompleted.set(app.name, true);
         await this.callbacks.onSetupComplete?.(app, true);
       } else {
-        this.setupErrors.set(app.name, result.error || 'Setup failed');
-        await this.callbacks.onSetupComplete?.(app, false, result.error);
+        const setupError = this.redactSetupError(result.error || 'Setup failed');
+        this.setupErrors.set(app.name, setupError);
+        await this.callbacks.onSetupComplete?.(app, false, setupError);
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown setup error';
+      const errorMessage = this.redactSetupError(error instanceof Error ? error.message : 'Unknown setup error');
       this.setupErrors.set(app.name, errorMessage);
       await this.callbacks.onSetupComplete?.(app, false, errorMessage);
     }
