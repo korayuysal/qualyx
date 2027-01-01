@@ -447,6 +447,10 @@ apps:
     expect(result).toContain('*/30 * * * *');
     expect(result).toContain('0 7 * * *');
     expect(result).toContain('qualyx run');
+    expect(result).toContain("--app 'scheduled-app'");
+    expect(result).toContain("'/tmp/qualyx-scheduled-app-health-check.log'");
+    expect(result).not.toContain('&#x27;');
+    expect(result).not.toContain('&amp;');
   });
 
   it('should generate GitHub Actions workflow', () => {

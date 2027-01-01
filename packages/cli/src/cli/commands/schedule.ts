@@ -15,10 +15,6 @@ const githubTemplatePath = resolve(__dirname, '../../../templates/github-schedul
 // Note: paths resolve from dist/cli/commands/ → ../../../templates/ → packages/cli/templates/
 
 // Register Handlebars helpers
-Handlebars.registerHelper('escapeShell', (str: string) => {
-  return str.replace(/'/g, "'\\''");
-});
-
 Handlebars.registerHelper('gt', (a: number, b: number) => {
   return a > b;
 });
@@ -128,14 +124,7 @@ export async function runScheduleCron(options: ScheduleCommandOptions = {}): Pro
     }
 
     const projectPath = options.projectPath || process.cwd();
-    const templateSource = loadTemplate(crontabTemplatePath);
-    const template = Handlebars.compile(templateSource);
-
-    const output = template({
-      rules: scheduledRules,
-      projectPath,
-      generatedAt: new Date().toISOString(),
-    });
+    const output = renderCrontab(scheduledRules, projectPath, new Date().toISOString());
 
     if (options.output) {
       writeFileSync(options.output, output, 'utf-8');
@@ -150,7 +139,7 @@ export async function runScheduleCron(options: ScheduleCommandOptions = {}): Pro
       console.log(output);
     }
   } catch (error) {
-    if (error instanceof ConfigLoadError) {
+    if (error instanceof ConfigLoadError || error instanceof InvalidScheduleError) {
       console.log();
       console.log(chalk.red(`  Configuration Error: ${error.message}`));
       console.log();
@@ -158,6 +147,68 @@ export async function runScheduleCron(options: ScheduleCommandOptions = {}): Pro
     }
     throw error;
   }
+}
+
+class InvalidScheduleError extends Error {}
+
+function shellQuote(s: string): string {
+  return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+
+// Cron turns an unescaped % into a newline; Vixie cron and cronie drop the backslash.
+function cronEscape(cmd: string): string {
+  return cmd.replace(/%/g, '\\%');
+}
+
+function logSlug(s: string): string {
+  return s.replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+function oneLine(s: string): string {
+  return s.replace(/[\r\n]+/g, ' ');
+}
+
+function assertCronSchedule(rule: ScheduledRule): void {
+  const s = rule.schedule.trim();
+  const fields = s.split(/\s+/);
+  const ok =
+    /^@(yearly|annually|monthly|weekly|daily|hourly|reboot)$/.test(s) ||
+    (fields.length === 5 && fields.every((f) => /^[0-9A-Za-z*/,-]+$/.test(f)));
+  if (!ok) {
+    throw new InvalidScheduleError(
+      `Rule ${rule.appName}/${rule.ruleId} has an invalid schedule: ${JSON.stringify(rule.schedule)}`
+    );
+  }
+}
+
+function buildCronLine(rule: ScheduledRule, projectPath: string): string {
+  const log = `/tmp/qualyx-${logSlug(rule.appName)}-${logSlug(rule.ruleId)}.log`;
+  const cmd =
+    `cd ${shellQuote(projectPath)} && qualyx run --app ${shellQuote(rule.appName)} ` +
+    `--rule ${shellQuote(rule.ruleId)} --report >> ${shellQuote(log)} 2>&1`;
+  return `${rule.schedule.trim()} ${cronEscape(cmd)}`;
+}
+
+/**
+ * Render crontab text. Values are quoted for the shell and cron, not HTML-escaped.
+ */
+export function renderCrontab(
+  rules: ScheduledRule[],
+  projectPath: string,
+  generatedAt: string
+): string {
+  for (const rule of rules) assertCronSchedule(rule);
+  const template = Handlebars.compile(loadTemplate(crontabTemplatePath), { noEscape: true });
+  return template({
+    rules: rules.map((rule) => ({
+      ruleName: oneLine(rule.ruleName),
+      appName: oneLine(rule.appName),
+      schedule: rule.schedule.trim(),
+      line: buildCronLine(rule, projectPath),
+    })),
+    projectPath: oneLine(projectPath),
+    generatedAt,
+  });
 }
 
 /**
