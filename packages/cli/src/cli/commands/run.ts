@@ -76,6 +76,53 @@ function printNoMatchingTests(config: QualyxConfig): void {
   console.log();
 }
 
+type App = QualyxConfig['apps'][number];
+
+export function checkEnvironment(
+  apps: App[],
+  environment: string
+): { matched: App[]; missing: App[] } {
+  const matched: App[] = [];
+  const missing: App[] = [];
+  for (const app of apps) {
+    // Own-property check so names like "constructor" or "__proto__" don't match
+    const has = Object.prototype.hasOwnProperty.call(app.environments ?? {}, environment);
+    (has ? matched : missing).push(app);
+  }
+  return { matched, missing };
+}
+
+/** Returns false when no selected app defines the environment. */
+function reportEnvironment(
+  config: QualyxConfig,
+  selected: Set<string>,
+  environment: string
+): boolean {
+  const apps = config.apps.filter((a) => selected.has(a.name));
+  const { matched, missing } = checkEnvironment(apps, environment);
+  if (apps.length === 0 || missing.length === 0) return true;
+  if (matched.length > 0) {
+    const names = missing.map((a) => a.name).join(', ');
+    console.log(
+      chalk.yellow(
+        `  Warning: ${names} have no environment "${environment}" and will use their default url`
+      )
+    );
+    console.log();
+    return true;
+  }
+  console.log();
+  console.log(chalk.red(`  Unknown environment "${environment}".`));
+  console.log(chalk.gray('  Environments per app:'));
+  for (const app of apps) {
+    const envs = Object.keys(app.environments ?? {});
+    const list = envs.length > 0 ? envs.join(', ') : '(none, uses url)';
+    console.log(chalk.gray(`    - ${app.name}: ${list}`));
+  }
+  console.log();
+  return false;
+}
+
 export async function runRun(options: RunCommandOptions = {}): Promise<void> {
   try {
     // Load configuration
@@ -112,6 +159,15 @@ export async function runRun(options: RunCommandOptions = {}): Promise<void> {
     if (previews.length === 0) {
       printNoMatchingTests(config);
       process.exit(1);
+    }
+
+    // Fail before running anything when no selected app defines the environment
+    if (
+      options.environment &&
+      !reportEnvironment(config, new Set(previews.map((p) => p.app)), options.environment)
+    ) {
+      process.exit(1);
+      return;
     }
 
     // Handle dry-run mode
