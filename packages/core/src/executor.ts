@@ -52,6 +52,9 @@ export function addCost(a: number | undefined, b: number | undefined): number | 
   return Math.round(((a ?? 0) + (b ?? 0)) * 1e6) / 1e6;
 }
 
+/** Two apps may share a rule ID, so a result is placed by app and rule. */
+const orderKey = (appName: string, ruleId: string): string => `${appName}\u0000${ruleId}`;
+
 /**
  * Main executor class that orchestrates test runs.
  */
@@ -224,8 +227,10 @@ export class Executor {
     }
 
     // Sort results to maintain original order
-    const orderMap = new Map(testsToRun.map(({ rule }, i) => [rule.id, i]));
-    results.sort((a, b) => (orderMap.get(a.ruleId) ?? 0) - (orderMap.get(b.ruleId) ?? 0));
+    const orderMap = new Map(testsToRun.map(({ app, rule }, i) => [orderKey(app.name, rule.id), i]));
+    results.sort(
+      (a, b) => (orderMap.get(orderKey(a.appName, a.ruleId)) ?? 0) - (orderMap.get(orderKey(b.appName, b.ruleId)) ?? 0),
+    );
 
     return results;
   }

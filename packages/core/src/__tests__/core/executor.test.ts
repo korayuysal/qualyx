@@ -121,6 +121,40 @@ describe('Executor', () => {
       // The maxParallel option is used internally
       expect(executor).toBeDefined();
     });
+
+    it('keeps config order when two apps share a rule id', async () => {
+      const rule = (name: string): Rule => ({
+        id: 'login',
+        name,
+        severity: 'high',
+        steps: ['Step'],
+        validations: ['Validation'],
+      });
+      const cfg: QualyxConfig = {
+        ...mockConfig,
+        apps: [
+          { name: 'app-a', url: 'https://a.test', rules: [rule('Login A')] },
+          { name: 'app-b', url: 'https://b.test', rules: [rule('Login B')] },
+        ],
+      };
+      const passed = { status: 'passed' as const, steps: [], validations: [] };
+      // The first call (app-a) finishes after the second (app-b).
+      vi.mocked(runClaude)
+        .mockImplementationOnce(() => new Promise((r) => setTimeout(() => r(passed), 20)))
+        .mockResolvedValueOnce(passed);
+
+      const finished: string[] = [];
+      const executor = new Executor(cfg, {
+        parallel: true,
+        maxParallel: 2,
+        dryRun: true,
+        callbacks: { onTestComplete: (r) => void finished.push(r.appName) },
+      });
+      const result = await executor.run();
+
+      expect(finished).toEqual(['app-b', 'app-a']);
+      expect(result.results.map((r) => r.appName)).toEqual(['app-a', 'app-b']);
+    });
   });
 
   describe('callbacks', () => {
