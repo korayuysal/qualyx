@@ -583,6 +583,7 @@ async function processJob(job: Job<RunScenarioJob>, signal?: AbortSignal): Promi
     signal,
     screenshotDir: runScreenshotDir,
     blockPrivateNetwork: true,
+    forceHeadless: true,
     onCostUpdate: (total) => saveRunCost(db, runId, total),
     // If this check throws, the run fails: better than spending without a limit.
     beforeTest: async () => {

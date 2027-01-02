@@ -484,6 +484,43 @@ describe('Executor', () => {
     expect(options).toMatchObject({ screenshotDir: '/shots/run-1', blockPrivateNetwork: true });
   });
 
+  describe('headless', () => {
+    const withHeadless = (headless?: boolean, setup?: string[]): QualyxConfig => ({
+      organization: {
+        name: 'Org',
+        ...(headless === undefined ? {} : { defaults: { timeout: 30000, retries: 0, headless } }),
+      },
+      apps: [{ ...mockApp, ...(setup ? { setup } : {}), rules: [mockApp.rules[0]] }],
+    });
+    const headlessCalls = () => vi.mocked(runClaude).mock.calls.map((c) => c[1]?.headless);
+
+    it('opens a visible browser when the config says headless: false', async () => {
+      await new Executor(withHeadless(false), { retries: 0 }).run();
+      expect(headlessCalls()).toEqual([false]);
+    });
+
+    it('--headed forces a visible browser', async () => {
+      await new Executor(withHeadless(true), { retries: 0, headed: true }).run();
+      expect(headlessCalls()).toEqual([false]);
+    });
+
+    it('stays headless by default', async () => {
+      await new Executor(withHeadless(undefined), { retries: 0 }).run();
+      await new Executor(mockConfig, { retries: 0, rule: 'rule-1' }).run();
+      expect(headlessCalls()).toEqual([true, true]);
+    });
+
+    it('app setup follows the same rule', async () => {
+      await new Executor(withHeadless(false, ['Accept cookies']), { retries: 0 }).run();
+      expect(headlessCalls()).toEqual([false, false]);
+    });
+
+    it('forceHeadless beats the config', async () => {
+      await new Executor(withHeadless(false), { retries: 0, forceHeadless: true }).run();
+      expect(headlessCalls()).toEqual([true]);
+    });
+  });
+
   describe('setup timeout', () => {
     const setupConfig = (defaults?: { timeout: number }): QualyxConfig => ({
       organization: {

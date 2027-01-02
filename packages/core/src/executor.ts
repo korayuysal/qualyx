@@ -40,6 +40,8 @@ export interface ExecutorOptions extends RunOptions {
   screenshotDir?: string;
   /** Keep the browser off localhost, private networks and cloud metadata (the hosted worker). */
   blockPrivateNetwork?: boolean;
+  /** Always run without a visible browser, whatever the config says (servers have no display). */
+  forceHeadless?: boolean;
   /** Called before each test starts. Return a reason to skip this test and every one after it. */
   beforeTest?: () => Promise<{ code: string; message: string } | null>;
   /** Called with the run's total cost so far (tests + setup) whenever it grows. */
@@ -415,11 +417,17 @@ export class Executor {
     });
   }
 
+  private headless(): boolean {
+    if (this.options.headed) return false;
+    if (this.options.forceHeadless) return true;
+    return this.config.organization.defaults?.headless ?? true;
+  }
+
   private claudeOptions(timeout: number): Partial<ClaudeRunnerOptions> {
     return {
       timeout,
       dryRun: this.options.dryRun,
-      headless: !this.options.headed,
+      headless: this.headless(),
       signal: this.options.signal,
       env: this.claudeEnv(),
       screenshotDir: this.options.screenshotDir,
