@@ -460,7 +460,7 @@ export class Executor {
       validations: [],
     };
 
-    const timeout = this.config.organization.defaults?.timeout ?? 30000;
+    const timeout = this.options.timeout ?? this.config.organization.defaults?.timeout ?? 30000;
     const context: PromptContext = {
       app,
       rule: setupRule,

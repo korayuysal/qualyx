@@ -449,4 +449,36 @@ describe('Executor', () => {
     const options = vi.mocked(runClaude).mock.calls[0][1];
     expect(options).toMatchObject({ screenshotDir: '/shots/run-1', blockPrivateNetwork: true });
   });
+
+  describe('setup timeout', () => {
+    const setupConfig = (defaults?: { timeout: number }): QualyxConfig => ({
+      organization: {
+        name: 'Org',
+        ...(defaults ? { defaults: { retries: 0, headless: true, ...defaults } } : {}),
+      },
+      apps: [{ ...mockApp, setup: ['Log in'], rules: [mockApp.rules[0], mockApp.rules[1]] }],
+    });
+    const setupTimeout = () =>
+      vi.mocked(runClaude).mock.calls.find(([p]) => p.includes('Log in'))?.[1]?.timeout;
+
+    it.each([false, true])('uses --timeout for setup (parallel=%s)', async (parallel) => {
+      await new Executor(setupConfig({ timeout: 30000 }), {
+        retries: 0,
+        timeout: 120000,
+        parallel,
+      }).run();
+      expect(setupTimeout()).toBe(120000);
+      expect(runClaude).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([false, true])('falls back to the config default (parallel=%s)', async (parallel) => {
+      await new Executor(setupConfig({ timeout: 45000 }), { retries: 0, parallel }).run();
+      expect(setupTimeout()).toBe(45000);
+    });
+
+    it('falls back to 30000 with no flag and no default', async () => {
+      await new Executor(setupConfig(), { retries: 0 }).run();
+      expect(setupTimeout()).toBe(30000);
+    });
+  });
 });
