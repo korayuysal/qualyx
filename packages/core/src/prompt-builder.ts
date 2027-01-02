@@ -86,6 +86,23 @@ function resolveCredentials(
 }
 
 /**
+ * Flatten a rule's `test_data` into "a.b" keys so nested values print as text, not [object Object].
+ */
+function formatRuleTestData(
+  data: Rule['test_data'],
+  prefix = ''
+): Array<{ key: string; value: string }> {
+  if (!data) return [];
+  return Object.entries(data).flatMap(([k, v]) => {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+      return formatRuleTestData(v as Record<string, unknown>, key);
+    }
+    return [{ key, value: typeof v === 'string' ? v : JSON.stringify(v) }];
+  });
+}
+
+/**
  * Build a prompt for Claude Code to execute a test rule.
  */
 export function buildPrompt(context: PromptContext): string {
@@ -103,6 +120,8 @@ export function buildPrompt(context: PromptContext): string {
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
     testData: context.testData,
+    ruleTestData: formatRuleTestData(context.rule.test_data),
+    onFailure: context.rule.on_failure ?? [],
     paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: true })
@@ -131,6 +150,8 @@ export function buildExecutionPrompt(context: PromptContext): string {
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
     testData: context.testData,
+    ruleTestData: formatRuleTestData(context.rule.test_data),
+    onFailure: context.rule.on_failure ?? [],
     paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: false })
