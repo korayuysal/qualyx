@@ -199,6 +199,34 @@ describe('parseClaudeOutput', () => {
     expect(response.costUsd).toBe(0.4213);
   });
 
+  describe('keepAnswer', () => {
+    const verdict = {
+      status: 'failed',
+      verifications: [
+        { criterion: 'A', status: 'passed' },
+        { criterion: 'B', status: 'failed', notes: 'No' },
+      ],
+      summary: '1 of 2',
+    };
+    const out = envelope({ result: `Done.\n${JSON.stringify(verdict)}` });
+
+    it('returns the whole parsed answer when asked', () => {
+      const response = parseClaudeOutput(out, true);
+      expect(response.answer?.verifications).toHaveLength(2);
+      expect(response.answer?.summary).toBe('1 of 2');
+    });
+
+    it('leaves the answer out by default', () => {
+      expect(parseClaudeOutput(out)).not.toHaveProperty('answer');
+    });
+
+    it('has no answer for an error envelope or unparseable text', () => {
+      expect(parseClaudeOutput(envelope({ is_error: true, result: 'boom' }), true)).not.toHaveProperty('answer');
+      expect(parseClaudeOutput(envelope({ result: 'no json' }), true)).not.toHaveProperty('answer');
+      expect(parseClaudeOutput(envelope({ result: '{"status": oops}' }), true)).not.toHaveProperty('answer');
+    });
+  });
+
   it('still reads plain text output, without a cost', () => {
     const response = parseClaudeOutput('noise {"status":"failed","steps":[],"validations":[],"error":"Button missing"}');
     expect(response).toMatchObject({ status: 'failed', error: 'Button missing' });

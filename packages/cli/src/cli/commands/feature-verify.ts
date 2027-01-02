@@ -22,6 +22,7 @@ import type {
   JiraIssueContext,
   FigmaComponentSpec,
   FeatureVerifyResult,
+  ClaudeResponse,
 } from '@qualyx/core';
 
 // ============================================================
@@ -186,6 +187,7 @@ export async function runFeatureVerify(options: FeatureVerifyOptions): Promise<v
       headless: !options.headed,
       retries: 0, // Don't retry verification
       dryRun: false,
+      keepAnswer: true,
     });
 
     // Parse and display results
@@ -239,39 +241,47 @@ function handleContextError(source: string, error: unknown): never {
   process.exit(1);
 }
 
-function parseVerificationResult(response: { status: string; error?: string }): FeatureVerifyResult {
-  // Try to extract structured result from response
-  // The response should contain a JSON result
-  const result: FeatureVerifyResult = {
-    status: response.status === 'passed' ? 'passed' : 'failed',
-    verifications: [],
-    summary: response.error || (response.status === 'passed' ? 'All verifications passed' : 'Verification failed'),
-  };
+const MAX_TEXT_LENGTH = 1000;
+const MAX_VERIFICATIONS = 100;
 
-  // If the response has verifications, use them
-  const rawResponse = response as unknown as {
-    status: string;
-    verifications?: Array<{ criterion: string; status: string; notes?: string }>;
-    summary?: string;
-    screenshot?: string;
-  };
+/** The agent reads untrusted pages: drop control characters (ESC, BEL...) before printing, and cap the length. */
+function clean(text: string): string {
+  let out = '';
+  for (const ch of text.slice(0, MAX_TEXT_LENGTH)) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code > 0x1f && (code < 0x7f || code > 0x9f)) out += ch;
+  }
+  return out;
+}
 
-  if (rawResponse.verifications && Array.isArray(rawResponse.verifications)) {
-    result.verifications = rawResponse.verifications.map((v) => ({
-      criterion: v.criterion,
-      status: v.status === 'passed' ? 'passed' : 'failed',
-      notes: v.notes,
-    }));
+export function parseVerificationResult(response: ClaudeResponse): FeatureVerifyResult {
+  const answer = response.answer;
+
+  const verifications: FeatureVerifyResult['verifications'] = [];
+  if (answer && Array.isArray(answer.verifications)) {
+    for (const entry of answer.verifications.slice(0, MAX_VERIFICATIONS)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const { criterion, status, notes } = entry as Record<string, unknown>;
+      if (typeof criterion !== 'string' || !criterion.trim()) continue;
+      verifications.push({
+        criterion: clean(criterion),
+        status: status === 'passed' ? 'passed' : 'failed',
+        notes: typeof notes === 'string' ? clean(notes) : undefined,
+      });
+    }
   }
 
-  if (rawResponse.summary) {
-    result.summary = rawResponse.summary;
-  }
+  const defaultSummary = response.error
+    ? clean(response.error)
+    : response.status === 'passed'
+      ? 'All verifications passed'
+      : 'Verification failed';
+  const summary =
+    typeof answer?.summary === 'string' && answer.summary.trim() ? clean(answer.summary) : defaultSummary;
 
-  if (rawResponse.screenshot) {
-    result.screenshot = rawResponse.screenshot;
-  }
-
+  const failed = response.status !== 'passed' || verifications.some((v) => v.status === 'failed');
+  const result: FeatureVerifyResult = { status: failed ? 'failed' : 'passed', verifications, summary };
+  if (response.screenshot) result.screenshot = response.screenshot;
   return result;
 }
 

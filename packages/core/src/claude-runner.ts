@@ -201,7 +201,7 @@ export function buildClaudeArgs(mcpConfig: McpConfig, opts: { maxBudgetUsd?: num
  * Parse the test answer from Claude's text.
  * Claude may output additional text before/after the JSON, so we need to extract it.
  */
-export function parseClaudeResponse(output: string): ClaudeResponse {
+export function parseClaudeResponse(output: string, keepAnswer = false): ClaudeResponse {
   // From the first "{" to the last "}", if "status" is in between. indexOf, not a regex: the text comes from the
   // agent, which reads untrusted pages, and a backtracking regex could take very long on a crafted answer.
   const start = output.indexOf('{');
@@ -231,6 +231,8 @@ export function parseClaudeResponse(output: string): ClaudeResponse {
       screenshot: parsed.screenshot,
     };
 
+    if (keepAnswer && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) response.answer = parsed;
+
     return response;
   } catch (error) {
     return {
@@ -245,15 +247,15 @@ export function parseClaudeResponse(output: string): ClaudeResponse {
 const BUDGET_STOP_SUBTYPE = 'error_max_budget_usd';
 
 /** Parse `claude --output-format json` output: the answer is in `result`, the cost in `total_cost_usd`. */
-export function parseClaudeOutput(stdout: string): ClaudeResponse {
+export function parseClaudeOutput(stdout: string, keepAnswer = false): ClaudeResponse {
   let envelope: Record<string, unknown>;
   try {
     envelope = JSON.parse(stdout.trim());
   } catch {
-    return parseClaudeResponse(stdout);
+    return parseClaudeResponse(stdout, keepAnswer);
   }
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope) || envelope.type !== 'result') {
-    return parseClaudeResponse(stdout);
+    return parseClaudeResponse(stdout, keepAnswer);
   }
 
   const result = typeof envelope.result === 'string' ? envelope.result : '';
@@ -277,7 +279,7 @@ export function parseClaudeOutput(stdout: string): ClaudeResponse {
       error: `Claude Code failed: ${result.slice(0, 500) || String(envelope.subtype ?? 'unknown error')}`,
     };
   } else {
-    response = parseClaudeResponse(result);
+    response = parseClaudeResponse(result, keepAnswer);
   }
   return costUsd !== undefined ? { ...response, costUsd } : response;
 }
@@ -376,7 +378,7 @@ export async function runClaude(
       { maxBudgetUsd },
     );
     const output = await executeClaudeProcess(args, prompt, opts.timeout, workDir, opts.signal, extraEnv);
-    return collectScreenshots(parseClaudeOutput(output), workDir, opts.screenshotDir);
+    return collectScreenshots(parseClaudeOutput(output, opts.keepAnswer), workDir, opts.screenshotDir);
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }

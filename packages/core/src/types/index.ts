@@ -331,6 +331,8 @@ export interface ClaudeRunnerOptions {
   blockPrivateNetwork?: boolean;
   /** Passed as --max-budget-usd: Claude stops once one attempt has spent this much. */
   maxBudgetUsd?: number;
+  /** Also return the whole parsed JSON answer as `answer` (feature-verify). */
+  keepAnswer?: boolean;
 }
 
 export interface ClaudeResponse {
@@ -339,6 +341,8 @@ export interface ClaudeResponse {
   validations: ValidationResult[];
   error?: string;
   screenshot?: string;
+  /** The whole parsed JSON answer; only set when `keepAnswer` is on. Untrusted agent output. */
+  answer?: Record<string, unknown>;
   /** `total_cost_usd` from `claude --output-format json`. */
   costUsd?: number;
   /** Claude stopped because it reached maxBudgetUsd. */
