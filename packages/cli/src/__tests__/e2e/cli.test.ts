@@ -297,7 +297,7 @@ apps:
     });
 
     expect(result).toContain('Rule Test Data');
-    expect(result).toContain('contact.first_name:** Jane');
+    expect(result).toContain('**contact:** {"first_name":"Jane"}');
     expect(result).toContain('If the Test Fails');
     expect(result).toContain('Note the visible error banner');
   });
