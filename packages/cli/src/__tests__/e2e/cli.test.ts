@@ -273,11 +273,33 @@ apps:
           - Locate navigation links
         validations:
           - Navigation links are visible
+      - id: fill-form
+        name: Fill the contact form
+        severity: medium
+        steps:
+          - Open the contact form
+        test_data:
+          contact:
+            first_name: Jane
+        on_failure:
+          - Note the visible error banner
 `);
   });
 
   afterEach(() => {
     cleanupTestDir(testDir);
+  });
+
+  it('should show a rule test_data and on_failure in the verbose dry-run prompt', () => {
+    const result = execSync(`${CLI} run --config ${configPath} --dry-run --verbose --rule fill-form`, {
+      encoding: 'utf-8',
+      cwd: process.cwd(),
+    });
+
+    expect(result).toContain('Rule Test Data');
+    expect(result).toContain('**contact:** {"first_name":"Jane"}');
+    expect(result).toContain('If the Test Fails');
+    expect(result).toContain('Note the visible error banner');
   });
 
   it('should preview tests without execution', () => {

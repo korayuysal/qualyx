@@ -86,6 +86,18 @@ function resolveCredentials(
 }
 
 /**
+ * List a rule's `test_data` as top-level key/value pairs. Nested values stay JSON so
+ * dotted keys and empty objects are not lost or confused with each other.
+ */
+function formatRuleTestData(data: Rule['test_data']): Array<{ key: string; value: string }> {
+  if (!data) return [];
+  return Object.entries(data).map(([key, v]) => ({
+    key,
+    value: typeof v === 'string' ? v : JSON.stringify(v),
+  }));
+}
+
+/**
  * Build a prompt for Claude Code to execute a test rule.
  */
 export function buildPrompt(context: PromptContext): string {
@@ -103,6 +115,8 @@ export function buildPrompt(context: PromptContext): string {
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
     testData: context.testData,
+    ruleTestData: formatRuleTestData(context.rule.test_data),
+    onFailure: context.rule.on_failure ?? [],
     paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: true })
@@ -131,6 +145,8 @@ export function buildExecutionPrompt(context: PromptContext): string {
     screenshotConfig: context.app.screenshots,
     collectMetrics: context.collectMetrics,
     testData: context.testData,
+    ruleTestData: formatRuleTestData(context.rule.test_data),
+    onFailure: context.rule.on_failure ?? [],
     paymentTestMode: context.app.payment_test_mode === true,
     mailosaur: context.mailosaur
       ? buildMailosaurPromptHint(context.mailosaur, { maskApiKey: false })
