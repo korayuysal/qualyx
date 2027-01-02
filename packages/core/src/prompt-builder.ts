@@ -86,20 +86,15 @@ function resolveCredentials(
 }
 
 /**
- * Flatten a rule's `test_data` into "a.b" keys so nested values print as text, not [object Object].
+ * List a rule's `test_data` as top-level key/value pairs. Nested values stay JSON so
+ * dotted keys and empty objects are not lost or confused with each other.
  */
-function formatRuleTestData(
-  data: Rule['test_data'],
-  prefix = ''
-): Array<{ key: string; value: string }> {
+function formatRuleTestData(data: Rule['test_data']): Array<{ key: string; value: string }> {
   if (!data) return [];
-  return Object.entries(data).flatMap(([k, v]) => {
-    const key = prefix ? `${prefix}.${k}` : k;
-    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
-      return formatRuleTestData(v as Record<string, unknown>, key);
-    }
-    return [{ key, value: typeof v === 'string' ? v : JSON.stringify(v) }];
-  });
+  return Object.entries(data).map(([key, v]) => ({
+    key,
+    value: typeof v === 'string' ? v : JSON.stringify(v),
+  }));
 }
 
 /**

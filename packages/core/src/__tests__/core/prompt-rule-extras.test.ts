@@ -19,10 +19,24 @@ describe.each(builders)('%s: rule test_data and on_failure', (_name, build) => {
     const prompt = build({ app: app(rule), rule, credentials: {} });
 
     expect(prompt).toContain('## Rule Test Data');
-    expect(prompt).toContain('**passenger.first_name:** John');
-    expect(prompt).toContain('**passenger.email:** john.doe@test.com');
+    expect(prompt).toContain(
+      '**passenger:** {"first_name":"John","email":"john.doe@test.com"}'
+    );
     expect(prompt).toContain('**seats:** 2');
     expect(prompt).not.toContain('[object Object]');
+  });
+
+  it('keeps empty nested objects', () => {
+    const rule: Rule = { ...base, test_data: { metadata: {} } };
+    const prompt = build({ app: app(rule), rule, credentials: {} });
+    expect(prompt).toContain('**metadata:** {}');
+  });
+
+  it('keeps a literal dotted key apart from a nested key', () => {
+    const rule: Rule = { ...base, test_data: { 'contact.name': 'Jane', contact: { name: 'John' } } };
+    const prompt = build({ app: app(rule), rule, credentials: {} });
+    expect(prompt).toContain('**contact.name:** Jane');
+    expect(prompt).toContain('**contact:** {"name":"John"}');
   });
 
   it('writes arrays as JSON', () => {
