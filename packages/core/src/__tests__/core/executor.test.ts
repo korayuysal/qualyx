@@ -452,7 +452,10 @@ describe('Executor', () => {
 
   describe('setup timeout', () => {
     const setupConfig = (defaults?: { timeout: number }): QualyxConfig => ({
-      organization: { name: 'Org', ...(defaults ? { defaults } : {}) },
+      organization: {
+        name: 'Org',
+        ...(defaults ? { defaults: { retries: 0, headless: true, ...defaults } } : {}),
+      },
       apps: [{ ...mockApp, setup: ['Log in'], rules: [mockApp.rules[0], mockApp.rules[1]] }],
     });
     const setupTimeout = () =>
