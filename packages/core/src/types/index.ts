@@ -339,6 +339,8 @@ export interface ClaudeResponse {
   validations: ValidationResult[];
   error?: string;
   screenshot?: string;
+  /** Page performance the agent measured, when asked with --collect-metrics. */
+  metrics?: PerformanceMetrics;
   /** `total_cost_usd` from `claude --output-format json`. */
   costUsd?: number;
   /** Claude stopped because it reached maxBudgetUsd. */

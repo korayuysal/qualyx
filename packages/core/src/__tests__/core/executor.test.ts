@@ -289,6 +289,43 @@ describe('Executor', () => {
     });
   });
 
+  describe('metrics', () => {
+    const base = { status: 'passed' as const, steps: [], validations: [] };
+
+    it('keeps the metrics on the result and passes them to onTestComplete', async () => {
+      const metrics = { pageLoadTime: 1200, totalRequestCount: 45 };
+      vi.mocked(runClaude).mockResolvedValueOnce({ ...base, metrics });
+      const onTestComplete = vi.fn();
+
+      const result = await new Executor(mockConfig, {
+        retries: 0,
+        rule: 'rule-1',
+        collectMetrics: true,
+        callbacks: { onTestComplete },
+      }).run();
+
+      expect(result.results[0].metrics).toEqual(metrics);
+      expect(onTestComplete.mock.calls[0][0].metrics).toEqual(metrics);
+      expect(vi.mocked(runClaude).mock.calls[0][0]).toContain('performanceMetrics');
+    });
+
+    it('keeps the metrics of the final attempt', async () => {
+      vi.mocked(runClaude)
+        .mockResolvedValueOnce({ status: 'failed', steps: [], validations: [], error: 'Timeout waiting for page', metrics: { pageLoadTime: 9000 } })
+        .mockResolvedValueOnce({ ...base, metrics: { pageLoadTime: 700 } });
+
+      const result = await new Executor(mockConfig, { retries: 1, rule: 'rule-1', collectMetrics: true }).run();
+
+      expect(result.results[0].metrics).toEqual({ pageLoadTime: 700 });
+    });
+
+    it('leaves the field out when there are no metrics', async () => {
+      vi.mocked(runClaude).mockResolvedValueOnce(base);
+      const result = await new Executor(mockConfig, { retries: 0, rule: 'rule-1' }).run();
+      expect('metrics' in result.results[0]).toBe(false);
+    });
+  });
+
   describe('cost', () => {
     const ok = (costUsd?: number) => ({ status: 'passed' as const, steps: [], validations: [], ...(costUsd !== undefined ? { costUsd } : {}) });
 

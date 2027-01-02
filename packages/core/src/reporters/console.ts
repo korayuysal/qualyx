@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import type { App, Rule, TestResult, RunResult, TestStatus } from '../types/index.js';
 import type { ExecutorCallbacks } from '../executor.js';
+import { formatMetrics } from './metrics.js';
 
 export interface ConsoleReporterOptions {
   verbose?: boolean;
@@ -55,6 +56,15 @@ function getSeverityBadge(severity: string): string {
       return chalk.bgGray.white(` ${severity.toUpperCase()} `);
     default:
       return chalk.bgGray.white(` ${severity.toUpperCase()} `);
+  }
+}
+
+function printMetrics(result: TestResult, indent: string): void {
+  const rows = formatMetrics(result.metrics);
+  if (rows.length === 0) return;
+  console.log(chalk.gray(`${indent}Performance:`));
+  for (const row of rows) {
+    console.log(chalk.gray(`${indent}  ${row.label}: ${row.value}`));
   }
 }
 
@@ -168,6 +178,10 @@ export class ConsoleReporter {
         console.log(chalk.gray(`      ${validationIcon} ${validation.validation}`));
       }
     }
+
+    if (this.options.verbose) {
+      printMetrics(result, '    ');
+    }
   }
 
   /**
@@ -255,6 +269,8 @@ export class ConsoleReporter {
           console.log(chalk.gray(`       ${validationIcon} ${validation.validation}`));
         }
       }
+
+      printMetrics(test, '     ');
 
       if (test.error) {
         console.log(chalk.red(`     Error: ${test.error}`));

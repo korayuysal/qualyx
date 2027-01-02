@@ -104,4 +104,11 @@ describe('QualyxStorage.saveRun', () => {
     storage.saveRun(makeRun('run-new', [makeTest('shop', 'login', 'failed')]));
     expect(storage.getTestHistory('login', 'shop')).toHaveLength(2);
   });
+
+  it('returns the metrics of a saved run', () => {
+    const metrics = { pageLoadTime: 1200, largestContentfulPaint: 1800, totalRequestCount: 45 };
+    const test = { ...makeTest('shop', 'login', 'passed'), metrics };
+    storage.saveRun(makeRun('run-metrics', [test]));
+    expect(storage.getRun('run-metrics')?.results[0].metrics).toEqual(metrics);
+  });
 });
