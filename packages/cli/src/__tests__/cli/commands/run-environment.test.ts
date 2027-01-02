@@ -34,7 +34,7 @@ import { runRun, checkEnvironment } from '../../../cli/commands/run.js';
 describe('runRun --environment', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
   let logSpy: ReturnType<typeof vi.spyOn>;
-  const output = () => logSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+  const output = () => logSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
 
   beforeEach(() => {
     Object.values(mocks).forEach((m) => m.mockReset());
