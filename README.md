@@ -229,6 +229,7 @@ Create a starter configuration file.
 ```bash
 qualyx init
 qualyx init --force  # Overwrite existing
+qualyx init --path my-tests.yml  # Write to another file (default qualyx.yml)
 ```
 
 ### `qualyx validate`
@@ -250,6 +251,7 @@ qualyx list           # Show all
 qualyx list apps      # Apps only
 qualyx list rules     # Rules only
 qualyx list --format json
+qualyx list --config path/to/qualyx.yml  # Use another config file
 ```
 
 ### `qualyx run`
@@ -270,7 +272,13 @@ qualyx run --timeout 60000        # Override timeout
 qualyx run --parallel             # Run tests in parallel
 qualyx run --max-parallel 5       # Limit concurrent tests
 qualyx run --collect-metrics      # Collect performance metrics
+qualyx run --config path/to/qualyx.yml  # Use another config file
+qualyx run --report --report-dir ./reports  # Write the HTML report elsewhere (default ./qualyx-reports)
+qualyx run --no-save              # Don't add this run to history
 ```
+
+`--report-dir` only applies with `--report`. A run made with `--no-save` leaves no local history, so it does not show
+up in `qualyx history` or `qualyx report`.
 
 ### `qualyx report`
 
@@ -280,6 +288,7 @@ View or regenerate test reports.
 qualyx report
 qualyx report --run-id abc123
 qualyx report --output ./reports  # writes report-<id>.html into this directory
+qualyx report --config path/to/qualyx.yml  # Use another config file
 ```
 
 ### `qualyx history`
@@ -299,11 +308,49 @@ Manage scheduled test rules.
 
 ```bash
 qualyx schedule list              # List all scheduled rules
+qualyx schedule list --format json
+qualyx schedule list --config path/to/qualyx.yml  # Use another config file
 qualyx schedule cron              # Generate crontab entries
 qualyx schedule cron --output crontab.txt
+qualyx schedule cron --project-path /srv/app  # Project path used in the cron commands
 qualyx schedule github            # Generate GitHub Actions workflow
 qualyx schedule github --output .github/workflows/qualyx.yml
 ```
+
+`schedule cron` and `schedule github` also accept `--config <path>`.
+
+### `qualyx feature-verify`
+
+Check a live page against a Jira issue's acceptance criteria and/or a Figma component, using Claude Code and Playwright.
+
+```bash
+qualyx feature-verify --url https://app.example.com/checkout --jira PROJ-123
+qualyx feature-verify --url https://app.example.com/checkout \
+  --figma "https://www.figma.com/design/FILEKEY/Title?node-id=1-2"
+qualyx feature-verify --url https://app.example.com/checkout --jira PROJ-123 --figma "<figma-url>"  # Both
+qualyx feature-verify --url https://app.example.com/checkout --jira PROJ-123 --dry-run  # Preview, don't run
+qualyx feature-verify --url https://app.example.com/checkout --jira PROJ-123 --dry-run --verbose  # Also print the prompt
+qualyx feature-verify --url https://app.example.com/checkout --jira PROJ-123 --headed  # Show the browser
+qualyx feature-verify --url https://app.example.com/checkout --jira PROJ-123 --timeout 300000  # ms, default 120000
+```
+
+- `--url` is required, and so is at least one of `--jira` or `--figma`.
+- `--jira` takes an issue key or an issue URL.
+- The Figma URL must include a `node-id`.
+- It needs the Claude Code CLI, except with `--dry-run`.
+- It exits with code 1 when verification fails, so you can use it in CI.
+
+It reads credentials from environment variables. Set only the ones for the source you use:
+
+```bash
+JIRA_BASE_URL=https://your-company.atlassian.net
+JIRA_EMAIL=you@example.com
+JIRA_API_TOKEN=your-api-token
+FIGMA_TOKEN=your-figma-personal-access-token
+```
+
+These are separate from the `integrations.jira` settings in `qualyx.yml`. Set them in your shell or CI secrets, never
+in committed files, and use read-only or least-privilege tokens where you can.
 
 ### `qualyx agent install`
 
@@ -314,6 +361,7 @@ Adds a `qualyx` skill to `.agents/skills/` and `.claude/skills/`.
 qualyx agent install              # Add the skill
 qualyx agent install --hook       # Also validate qualyx.yml after each Claude Code edit
 qualyx agent install --force      # Overwrite skill files you have changed
+qualyx agent install --dir ./my-project  # Install into another directory (default .)
 ```
 
 The hook goes in `.claude/settings.json`. When the agent edits a Qualyx config, the hook validates it and sends
