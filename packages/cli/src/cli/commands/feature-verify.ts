@@ -5,6 +5,7 @@
 
 import chalk from 'chalk';
 import type { Command } from 'commander';
+import { parsePositiveInt } from '../parse-options.js';
 import {
   fetchJiraContext,
   JiraContextError,
@@ -38,7 +39,7 @@ export function registerFeatureVerifyCommand(program: Command): void {
     .option('--headed', 'Show browser during verification')
     .option('-v, --verbose', 'Show detailed output')
     .option('--dry-run', 'Preview the prompt without executing')
-    .option('--timeout <ms>', 'Timeout in milliseconds', parseInt)
+    .option('--timeout <ms>', 'Timeout in milliseconds (greater than 0)', parsePositiveInt)
     .action(async (options) => {
       await runFeatureVerify({
         url: options.url,

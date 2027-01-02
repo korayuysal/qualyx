@@ -6,15 +6,9 @@ import { runRun } from './commands/run.js';
 import { runScheduleList, runScheduleCron, runScheduleGithub } from './commands/schedule.js';
 import { registerFeatureVerifyCommand } from './commands/feature-verify.js';
 import { runAgentInstall, runAgentHook } from './commands/agent.js';
+import { parsePositiveInt } from './parse-options.js';
 
 const VERSION = '0.3.0';
-
-function parsePositiveInt(value: string): number {
-  if (!/^\d+$/.test(value) || Number(value) < 1 || !Number.isSafeInteger(Number(value))) {
-    throw new InvalidArgumentError('Must be a positive whole number.');
-  }
-  return Number(value);
-}
 
 function parseNonNegativeInt(value: string): number {
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
