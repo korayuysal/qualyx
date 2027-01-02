@@ -215,6 +215,18 @@
       margin-top: 1rem;
     }
 
+    .metrics-list {
+      margin-top: 1rem;
+    }
+
+    .metric-item {
+      display: flex;
+      justify-content: space-between;
+      max-width: 24rem;
+      padding: 0.25rem 0;
+      font-size: 0.875rem;
+    }
+
     .validation-item {
       display: flex;
       align-items: center;
@@ -387,6 +399,13 @@
             {{/each}}
           </div>
           {{/if}}
+
+          {{#with (metricRows metrics)}}{{#if length}}
+          <div class="metrics-list">
+            <h4>Performance</h4>
+            {{#each this}}<div class="metric-item"><span>{{label}}</span><span>{{value}}</span></div>{{/each}}
+          </div>
+          {{/if}}{{/with}}
 
           {{#if error}}
           <div class="error-box">

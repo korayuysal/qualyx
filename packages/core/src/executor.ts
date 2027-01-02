@@ -375,6 +375,7 @@ export class Executor {
       retryCount,
       ...(lastContext.testData ? { testData: lastContext.testData } : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
+      ...(result.metrics ? { metrics: result.metrics } : {}),
     };
 
     // Count the cost first: onTestComplete may throw (cancelled run) and the cost must not be lost.

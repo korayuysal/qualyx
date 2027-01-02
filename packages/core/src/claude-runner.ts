@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type {
   ClaudeRunnerOptions,
   ClaudeResponse,
+  PerformanceMetrics,
   TestStatus,
   StepResult,
   ValidationResult,
@@ -197,6 +198,27 @@ export function buildClaudeArgs(mcpConfig: McpConfig, opts: { maxBudgetUsd?: num
   ];
 }
 
+const METRIC_KEYS = [
+  'pageLoadTime',
+  'domContentLoaded',
+  'firstContentfulPaint',
+  'largestContentfulPaint',
+  'timeToInteractive',
+  'totalRequestCount',
+  'totalTransferSize',
+] as const;
+
+/** Keep only known metric keys with finite, non-negative numbers: the answer comes from an agent that reads untrusted pages. */
+export function parsePerformanceMetrics(value: unknown): PerformanceMetrics | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const metrics: PerformanceMetrics = {};
+  for (const key of METRIC_KEYS) {
+    const v = (value as Record<string, unknown>)[key];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) metrics[key] = v;
+  }
+  return Object.keys(metrics).length > 0 ? metrics : undefined;
+}
+
 /**
  * Parse the test answer from Claude's text.
  * Claude may output additional text before/after the JSON, so we need to extract it.
@@ -230,6 +252,8 @@ export function parseClaudeResponse(output: string): ClaudeResponse {
       error: parsed.error,
       screenshot: parsed.screenshot,
     };
+    const metrics = parsePerformanceMetrics(parsed.performanceMetrics);
+    if (metrics) response.metrics = metrics;
 
     return response;
   } catch (error) {

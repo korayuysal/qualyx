@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Handlebars from 'handlebars';
-import type { RunResult } from '../types/index.js';
+import type { PerformanceMetrics, RunResult } from '../types/index.js';
+import { formatMetrics } from './metrics.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -43,6 +44,8 @@ Handlebars.registerHelper('formatDuration', (ms: number) => {
   const seconds = Math.floor((ms % 60000) / 1000);
   return `${minutes}m ${seconds}s`;
 });
+
+Handlebars.registerHelper('metricRows', (m: PerformanceMetrics | undefined) => formatMetrics(m));
 
 Handlebars.registerHelper('eq', (a: unknown, b: unknown) => a === b);
 
